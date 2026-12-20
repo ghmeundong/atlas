@@ -7,12 +7,17 @@
   "scripts": {
     "dev": "vite",
     "electron": "electron .",
-    "core": "python -m uvicorn atlas.server:app --host 127.0.0.1 --port 8000",
+    "electron:external": "cross-env ATLAS_CORE_EXTERNAL=1 electron .",
+    "core": ".venv\\Scripts\\python.exe -m uvicorn atlas.server:app --host 127.0.0.1 --port 8000",
+    "start": "concurrently -k -n core,vite,electron -c blue,green,yellow \"npm run core\" \"npm run dev\" \"wait-on tcp:127.0.0.1:8000 && wait-on http://127.0.0.1:5173 && npm run electron:external\"",
     "build": "vite build",
     "preview": "vite preview"
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
     "electron": "^39.2.7",
-    "vite": "^8.4.3"
+    "vite": "^8.4.3",
+    "wait-on": "^9.5.1"
   }
 }

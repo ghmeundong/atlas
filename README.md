@@ -19,6 +19,14 @@ python -m pip install -r requirements.txt
 
 ## 개발 실행
 
+한 번에 Python 코어, Vite UI, Electron을 실행합니다.
+
+```powershell
+npm start
+```
+
+개별 실행이 필요하면 다음 명령을 사용합니다.
+
 터미널 1에서 Python 코어를 실행합니다.
 
 ```powershell

@@ -1,5 +1,6 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Menu } from 'electron'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -7,8 +8,17 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const projectDir = path.resolve(currentDir, '..')
 let pythonProcess = null
 
+Menu.setApplicationMenu(null)
+
 function startPythonCore() {
-  pythonProcess = spawn('python', ['-m', 'uvicorn', 'atlas.server:app', '--host', '127.0.0.1', '--port', '8000'], {
+  if (process.env.ATLAS_CORE_EXTERNAL === '1') return
+
+  const windowsPython = path.join(projectDir, '.venv', 'Scripts', 'python.exe')
+  const pythonExecutable = process.platform === 'win32' && existsSync(windowsPython)
+    ? windowsPython
+    : 'python'
+
+  pythonProcess = spawn(pythonExecutable, ['-m', 'uvicorn', 'atlas.server:app', '--host', '127.0.0.1', '--port', '8000'], {
     cwd: projectDir,
   })
 
@@ -16,15 +26,61 @@ function startPythonCore() {
   pythonProcess.stderr?.on('data', (data) => console.error(`[atlas] ${data}`))
 }
 
+function configureWindowSecurity(window) {
+  window.setMenu(null)
+  window.setMenuBarVisibility(false)
+  window.autoHideMenuBar = true
+
+  window.webContents.setVisualZoomLevelLimits(1, 1)
+  window.webContents.setZoomFactor(1)
+
+  window.webContents.on('before-input-event', (event, input) => {
+    const key = input.key.toLowerCase()
+    const isModifier = input.control || input.meta
+
+    const blockedKeys = new Set(Array.from({ length: 12 }, (_, index) => `f${index + 1}`))
+    const blockedCtrlKeys = new Set(['n', 't', 'w', 'r', 'p', 's', 'f', 'l', 'u', 'd', 'q', 'h', 'j', 'y', 'o', 'b', '=', '-', '+', '0'])
+
+    if (blockedKeys.has(key) || (isModifier && blockedCtrlKeys.has(key)) || input.alt) {
+      event.preventDefault()
+      return
+    }
+
+    if (input.control && input.shift && ['i', 'j', 'c', 'k'].includes(key)) {
+      event.preventDefault()
+    }
+  })
+
+  window.webContents.on('context-menu', (event) => {
+    event.preventDefault()
+  })
+
+  window.webContents.on('will-navigate', (event) => {
+    event.preventDefault()
+  })
+
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+  window.on('leave-full-screen', () => {
+    window.setMenuBarVisibility(false)
+  })
+}
+
 function createWindow() {
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
+    autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+      spellcheck: false,
     },
   })
+
+  configureWindowSecurity(window)
 
   if (!app.isPackaged) {
     window.loadURL('http://127.0.0.1:5173')
