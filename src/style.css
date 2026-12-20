@@ -96,15 +96,48 @@ body {
 }
 
 #drop-zone {
+  width: 100%;
   height: 100%;
   display: grid;
   place-items: center;
-  border: 1px dashed var(--line-bright);
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 0;
+  outline: 0;
   border-radius: 0;
   background:
     linear-gradient(var(--panel-raised), var(--panel-raised)) padding-box,
     repeating-linear-gradient(45deg, transparent 0 8px, rgba(255,255,255,.025) 8px 9px);
   color: #8f949c;
+  cursor: pointer;
+}
+
+#drop-zone.dragging {
+  border: 0;
+  background: #17191d;
+}
+
+#drop-zone.locked {
+  cursor: default;
+  background: #090b0d;
+}
+
+.image-panel {
+  position: relative;
+  overflow: hidden;
+}
+
+#photo-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  cursor: zoom-in;
 }
 
 .center-panel {
@@ -214,7 +247,7 @@ body {
   min-height: 72px;
   border-top: 1px solid var(--line-bright);
   background: #0a0c0e;
-  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.42);
+  box-shadow: none;
 }
 
 .terminal-resizer {
@@ -393,8 +426,6 @@ code {
     z-index: 1;
     top: 34px;
     height: 28px;
-    transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
-      scale(1.4);
   }
 
   .vite {
@@ -552,6 +583,16 @@ code {
   font-family: Consolas, 'Courier New', monospace;
 }
 
+.terminal-titlebar,
+.terminal-tab,
+.terminal-actions,
+.terminal-actions button,
+#evidence-list.terminal-host,
+#tool-input.terminal-host,
+.xterm {
+  font-family: Consolas, 'Courier New', monospace;
+}
+
 #evidence-list.terminal-host,
 #tool-input.terminal-host {
   border: 0;
@@ -576,4 +617,37 @@ code {
   height: 100%;
   min-height: 0;
   padding: 0;
+}
+
+.image-panel {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.image-panel.uploaded {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.photo-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.photo-modal[hidden] {
+  display: none;
+}
+
+.photo-modal img {
+  width: calc(100vw - 240px);
+  height: calc(100vh - 240px);
+  max-width: calc(100vw - 240px);
+  max-height: calc(100vh - 240px);
+  object-fit: contain;
 }
