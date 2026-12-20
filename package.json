@@ -6,9 +6,9 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
-    "electron": "electron .",
-    "electron:external": "cross-env ATLAS_CORE_EXTERNAL=1 electron .",
-    "core": ".venv\\Scripts\\python.exe -m uvicorn atlas.server:app --host 127.0.0.1 --port 8000",
+    "electron": "electronmon .",
+    "electron:external": "cross-env ATLAS_CORE_EXTERNAL=1 electronmon .",
+    "core": ".venv\\Scripts\\python.exe -m uvicorn atlas.server:app --host 127.0.0.1 --port 8000 --reload",
     "start": "concurrently -k -n core,vite,electron -c blue,green,yellow \"npm run core\" \"npm run dev\" \"wait-on tcp:127.0.0.1:8000 && wait-on http://127.0.0.1:5173 && npm run electron:external\"",
     "build": "vite build",
     "preview": "vite preview"
@@ -16,8 +16,28 @@
   "devDependencies": {
     "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
-    "electron": "^39.2.7",
+    "electron": "^39.8.10",
+    "electronmon": "^2.0.3",
     "vite": "^8.4.3",
     "wait-on": "^9.5.1"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "leaflet": "^1.9.4"
+  },
+  "electronmon": {
+    "patterns": [
+      "electron/**",
+      "src/**",
+      "index.html",
+      "package.json",
+      "!node_modules/**",
+      "!dist/**",
+      "!models/**",
+      "!data/**",
+      "!.git/**",
+      "!.venv/**"
+    ]
   }
 }

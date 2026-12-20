@@ -26,7 +26,7 @@ function startPythonCore() {
   pythonProcess.stderr?.on('data', (data) => console.error(`[atlas] ${data}`))
 }
 
-function configureWindowSecurity(window) {
+function configureWindow(window) {
   window.setMenu(null)
   window.setMenuBarVisibility(false)
   window.autoHideMenuBar = true
@@ -37,13 +37,11 @@ function configureWindowSecurity(window) {
   window.webContents.on('before-input-event', (event, input) => {
     const key = input.key.toLowerCase()
     const isModifier = input.control || input.meta
-
     const blockedKeys = new Set(Array.from({ length: 12 }, (_, index) => `f${index + 1}`))
     const blockedCtrlKeys = new Set(['n', 't', 'w', 'r', 'p', 's', 'f', 'l', 'u', 'd', 'q', 'h', 'j', 'y', 'o', 'b', '=', '-', '+', '0'])
 
     if (blockedKeys.has(key) || (isModifier && blockedCtrlKeys.has(key)) || input.alt) {
       event.preventDefault()
-      return
     }
 
     if (input.control && input.shift && ['i', 'j', 'c', 'k'].includes(key)) {
@@ -51,19 +49,9 @@ function configureWindowSecurity(window) {
     }
   })
 
-  window.webContents.on('context-menu', (event) => {
-    event.preventDefault()
-  })
-
-  window.webContents.on('will-navigate', (event) => {
-    event.preventDefault()
-  })
-
+  window.webContents.on('context-menu', (event) => event.preventDefault())
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-
-  window.on('leave-full-screen', () => {
-    window.setMenuBarVisibility(false)
-  })
 }
 
 function createWindow() {
@@ -71,6 +59,12 @@ function createWindow() {
     width: 1440,
     height: 900,
     autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: {
+      color: '#0d0f11',
+      symbolColor: '#f1f3f5',
+      height: 52,
+    },
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -80,7 +74,7 @@ function createWindow() {
     },
   })
 
-  configureWindowSecurity(window)
+  configureWindow(window)
 
   if (!app.isPackaged) {
     window.loadURL('http://127.0.0.1:5173')
@@ -90,6 +84,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null)
   startPythonCore()
   createWindow()
 
