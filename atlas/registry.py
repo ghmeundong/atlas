@@ -47,7 +47,7 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         network=True,
         prerequisites=("photo", "text",),
         produced_clues=("facility_id", "poi_matches",),
-        summary="Detect bus-stop, bridge, road-sign, and pole identifiers before approved lookup.",
+        summary="Match facility references in OSM; utility-pole IDs have no public coordinate lookup.",
     ),
 }
 

@@ -52,6 +52,39 @@ class Mvp2Tests(unittest.TestCase):
         self.assertEqual(len(evidence), 1)
         self.assertTrue(evidence[0].network)
 
+    def test_facility_lookup_uses_exact_reference_and_skips_pole_ids(self):
+        with TemporaryDirectory() as directory:
+            photo = Path(directory) / "photo.png"
+            photo.write_bytes(b"image")
+
+            with (
+                patch("atlas.pipeline.run_geoclip_stage", return_value=[]),
+                patch("atlas.pipeline.run_ocr_stage", return_value={
+                    "text": "버스정류장 22002\n전주 번호 102-3",
+                    "sign_names": [],
+                    "facility_ids": [
+                        {"kind": "bus_stop", "value": "22002"},
+                        {"kind": "utility_pole", "value": "102-3"},
+                    ],
+                }),
+                patch("atlas.pipeline.search_facility_id_overpass", return_value=[{
+                    "name": "강남역 정류장",
+                    "lat": 37.497,
+                    "lon": 127.027,
+                }]) as lookup,
+                patch("atlas.pipeline.search_poi_overpass") as poi_search,
+            ):
+                result = run_confirm_stages(
+                    str(photo), "facility_id_lookup", lat=37.497, lon=127.027
+                )
+
+        lookup.assert_called_once_with("22002", 37.497, 127.027, 5000.0)
+        poi_search.assert_not_called()
+        self.assertEqual(result["confirm"]["unsupported_ids"], ["102-3"])
+        self.assertEqual(result["confirm"]["matches_added"], 1)
+        evidence = [item for item in result["evidence"] if item.stage == "facility_id"]
+        self.assertEqual(len(evidence), 1)
+
     def test_confirm_endpoint_requires_privacy_approval(self):
         with TemporaryDirectory() as directory:
             photo = Path(directory) / "photo.png"

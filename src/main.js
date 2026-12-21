@@ -208,7 +208,10 @@ function openConfirmReview(tool, article) {
     return
   }
 
-  const text = currentAnalysis.ocr?.sign_names?.join(' ') || currentAnalysis.ocr?.text || ''
+  const ocrText = currentAnalysis.ocr?.text || ''
+  const text = tool.id === 'facility_id_lookup'
+    ? ocrText
+    : currentAnalysis.ocr?.sign_names?.join(' ') || ocrText
   const lat = currentAnalysis.result?.lat
   const lon = currentAnalysis.result?.lon
   const encodedText = JSON.stringify(text)

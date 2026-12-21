@@ -22,6 +22,12 @@ class TerminalConfirmRegressionTests(unittest.TestCase):
         self.assertIn("--privacy-approved", main_js)
         self.assertIn("sign_names?.join", main_js)
 
+    def test_facility_lookup_review_preserves_full_ocr_text(self):
+        main_js = (PROJECT_ROOT / "src" / "main.js").read_text(encoding="utf-8")
+
+        self.assertIn("tool.id === 'facility_id_lookup'", main_js)
+        self.assertIn("? ocrText", main_js)
+
 
 if __name__ == "__main__":
     unittest.main()

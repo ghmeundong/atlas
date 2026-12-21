@@ -10,7 +10,7 @@ from .config import (
     OCR_POI_WEIGHT,
     OVERPASS_DEFAULT_RADIUS_M,
 )
-from .adapters.api import search_address_nominatim, search_poi_overpass
+from .adapters.api import search_address_nominatim, search_facility_id_overpass, search_poi_overpass
 from .evidence import Candidate, Evidence, GeoResult
 from .registry import recommend_tools
 from .stages.exif import run_exif_stage
@@ -154,15 +154,33 @@ def run_confirm_stages(
         queries = sign_names
         stage_status["ocr_poi"] = "completed" if queries else "no_candidates"
     else:
-        queries = [item["value"] for item in facility_ids]
-        stage_status["facility_id_lookup"] = "completed" if queries else "no_candidates"
+        unsupported_ids = [
+            item["value"] for item in facility_ids if item["kind"] == "utility_pole"
+        ]
+        queries = [
+            item for item in facility_ids if item["kind"] != "utility_pole"
+        ]
+        stage_status["facility_id_lookup"] = "completed" if queries else (
+            "unavailable" if unsupported_ids else "no_candidates"
+        )
+        if unsupported_ids:
+            stage_errors[tool_id] = (
+                "No public coordinate lookup is available for utility-pole IDs: "
+                + ", ".join(unsupported_ids)
+            )
+        queries = [item["value"] for item in queries]
 
     matches_added = 0
     for query in queries:
         try:
-            matches = search_poi_overpass(query, center_lat, center_lon, radius_m)
-            if not matches:
-                matches = search_address_nominatim(query, center_lat, center_lon, radius_m)
+            if tool_id == "facility_id_lookup":
+                matches = search_facility_id_overpass(
+                    query, center_lat, center_lon, radius_m
+                )
+            else:
+                matches = search_poi_overpass(query, center_lat, center_lon, radius_m)
+                if not matches:
+                    matches = search_address_nominatim(query, center_lat, center_lon, radius_m)
         except Exception as error:
             stage_errors[tool_id] = str(error)
             stage_status[tool_id] = "failed"
@@ -186,7 +204,7 @@ def run_confirm_stages(
                     match["lon"],
                     FACILITY_ID_RADIUS_M,
                     FACILITY_ID_WEIGHT,
-                    f"Facility-ID pattern '{query}' matched OSM result: {match['name']}",
+                    f"OSM reference '{query}' matched: {match['name']}",
                     network=True,
                 ))
             matches_added += 1
@@ -205,6 +223,7 @@ def run_confirm_stages(
             "tool_id": tool_id,
             "queries": queries,
             "matches_added": matches_added,
+            "unsupported_ids": unsupported_ids if tool_id == "facility_id_lookup" else [],
         },
     })
     return analysis
