@@ -747,69 +747,83 @@ code {
   font-size: 10px;
 }
 
-.candidate-row {
+.tool-run-button {
+  width: 100%;
+  margin-top: 8px;
+  padding: 7px 8px;
+  border: 1px solid #4c535d;
+  border-radius: 3px;
+  background: #171a1f;
+  color: #dfe3e8;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tool-run-button:hover {
+  border-color: #e6b800;
+  color: #ffffff;
+}
+
+.tool-review-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  color: #cbd1d8;
+  font-size: 11px;
+}
+
+.tool-review-form label {
   display: grid;
   gap: 5px;
+}
+
+.tool-review-form textarea {
   width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
+  box-sizing: border-box;
+  resize: vertical;
+  border: 1px solid #3d434c;
+  border-radius: 3px;
+  background: #0d0f11;
+  color: #edf0f3;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 7px;
+}
+
+.tool-review-form .tool-review-privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-review-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tool-review-actions button {
+  padding: 7px 6px;
+  border: 1px solid #4c535d;
+  border-radius: 3px;
+  background: #171a1f;
+  color: #dfe3e8;
   cursor: pointer;
-  text-align: left;
 }
 
-.candidate-row:hover,
-.candidate-row:focus-visible {
-  background: var(--panel-hover);
-  outline: none;
-}
-
-.candidate-row strong {
-  overflow-wrap: anywhere;
-  color: var(--text-h);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.candidate-row span {
-  color: #9299a3;
-  font-size: 10px;
-}
-
-.candidate-empty-state {
-  margin: 0 0 0 18px;
-  padding: 10px 0;
-  color: #9299a3;
-  font-size: 11px;
-}
-
-#export-result:disabled {
-  color: #747a83;
-  cursor: not-allowed;
-}
-
-.image-panel {
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-
-.image-panel.uploaded {
-  border: 0;
-  margin: 0;
-  padding: 0;
+.tool-review-actions button:last-child {
+  border-color: #8a7416;
 }
 
 .photo-modal {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: 10000;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.72);
+  padding: 24px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.92);
 }
 
 .photo-modal[hidden] {
@@ -817,9 +831,10 @@ code {
 }
 
 .photo-modal img {
-  width: calc(100vw - 240px);
-  height: calc(100vh - 240px);
-  max-width: calc(100vw - 240px);
-  max-height: calc(100vh - 240px);
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  width: auto;
+  height: auto;
   object-fit: contain;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
 }

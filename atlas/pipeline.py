@@ -1,11 +1,21 @@
 from math import asin, cos, exp, radians, sin, sqrt
 from pathlib import Path
 
-from .config import CANDIDATE_MERGE_DISTANCE_M, EVIDENCE_CONTRADICTION_DISTANCE_M
+from .config import (
+    CANDIDATE_MERGE_DISTANCE_M,
+    EVIDENCE_CONTRADICTION_DISTANCE_M,
+    FACILITY_ID_RADIUS_M,
+    FACILITY_ID_WEIGHT,
+    OCR_POI_RADIUS_M,
+    OCR_POI_WEIGHT,
+    OVERPASS_DEFAULT_RADIUS_M,
+)
+from .adapters.api import search_address_nominatim, search_poi_overpass
 from .evidence import Candidate, Evidence, GeoResult
 from .registry import recommend_tools
 from .stages.exif import run_exif_stage
 from .stages.geoclip_stage import run_geoclip_stage
+from .stages.ocr_poi import extract_facility_ids, extract_sign_names, run_ocr_stage
 
 
 def _distance_m(first: Evidence, second: Evidence) -> float:
@@ -60,6 +70,9 @@ def _build_result(evidence: list[Evidence]) -> tuple[GeoResult, list[Candidate]]
         supporting_stages = {item.stage for item in best.evidences}
         radius_m = min(item.radius_m for item in best.evidences)
         confidence = "medium" if "exif" in supporting_stages else "low"
+        if "facility_id" in supporting_stages or "ocr_poi" in supporting_stages:
+            if best.score >= 3.0:
+                confidence = "medium"
         if contradictions:
             confidence = "low"
         result = GeoResult(best.lat, best.lon, radius_m, confidence, candidates, contradictions)
@@ -81,6 +94,15 @@ def run_auto_stages(photo_path: str) -> dict:
         stage_status["geoclip"] = "unavailable" if isinstance(error, RuntimeError) else "failed"
         stage_errors["geoclip"] = str(error)
 
+    try:
+        ocr_result = run_ocr_stage(photo_path)
+        stage_status["ocr"] = "completed" if ocr_result["text"] else "no_candidates"
+        stage_errors.pop("ocr", None)
+    except Exception as error:
+        ocr_result = {"text": "", "sign_names": [], "facility_ids": []}
+        stage_status["ocr"] = "failed"
+        stage_errors["ocr"] = str(error)
+
     result, candidates = _build_result(evidence)
     return {
         "photo": Path(photo_path).name,
@@ -92,4 +114,97 @@ def run_auto_stages(photo_path: str) -> dict:
         "stages": stage_status,
         "stage_errors": stage_errors,
         "recommendations": recommend_tools(stage_status),
+        "ocr": ocr_result,
     }
+
+
+def run_confirm_stages(
+    photo_path: str,
+    tool_id: str,
+    *,
+    text: str = "",
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_m: float = OVERPASS_DEFAULT_RADIUS_M,
+) -> dict:
+    """Run an explicitly approved network stage and merge evidence onto the board."""
+    analysis = run_auto_stages(photo_path)
+    evidence = list(analysis["evidence"])
+    stage_status = dict(analysis["stages"])
+    stage_errors = dict(analysis["stage_errors"])
+
+    if tool_id not in {"ocr_poi", "facility_id_lookup"}:
+        raise ValueError(f"Unsupported confirm-stage tool: {tool_id}")
+
+    center_lat = lat
+    center_lon = lon
+    if center_lat is None or center_lon is None:
+        result = analysis["result"]
+        center_lat = result.lat
+        center_lon = result.lon
+    if center_lat is None or center_lon is None:
+        raise ValueError("A candidate location is required before network POI search")
+
+    ocr_result = run_ocr_stage(photo_path)
+    recognized_text = (text or ocr_result["text"] or "").strip()
+    sign_names = extract_sign_names(recognized_text)
+    facility_ids = extract_facility_ids(recognized_text)
+
+    if tool_id == "ocr_poi":
+        queries = sign_names
+        stage_status["ocr_poi"] = "completed" if queries else "no_candidates"
+    else:
+        queries = [item["value"] for item in facility_ids]
+        stage_status["facility_id_lookup"] = "completed" if queries else "no_candidates"
+
+    matches_added = 0
+    for query in queries:
+        try:
+            matches = search_poi_overpass(query, center_lat, center_lon, radius_m)
+            if not matches:
+                matches = search_address_nominatim(query, center_lat, center_lon, radius_m)
+        except Exception as error:
+            stage_errors[tool_id] = str(error)
+            stage_status[tool_id] = "failed"
+            continue
+
+        for match in matches:
+            if tool_id == "ocr_poi":
+                evidence.append(Evidence(
+                    "ocr_poi",
+                    match["lat"],
+                    match["lon"],
+                    OCR_POI_RADIUS_M,
+                    OCR_POI_WEIGHT,
+                    f"OSM POI match for OCR sign/query '{query}': {match['name']}",
+                    network=True,
+                ))
+            else:
+                evidence.append(Evidence(
+                    "facility_id",
+                    match["lat"],
+                    match["lon"],
+                    FACILITY_ID_RADIUS_M,
+                    FACILITY_ID_WEIGHT,
+                    f"Facility-ID pattern '{query}' matched OSM result: {match['name']}",
+                    network=True,
+                ))
+            matches_added += 1
+
+    result, candidates = _build_result(evidence)
+    analysis.update({
+        "status": "ready",
+        "evidence": evidence,
+        "candidates": candidates,
+        "result": result,
+        "stages": stage_status,
+        "stage_errors": stage_errors,
+        "recommendations": recommend_tools(stage_status),
+        "ocr": ocr_result,
+        "confirm": {
+            "tool_id": tool_id,
+            "queries": queries,
+            "matches_added": matches_added,
+        },
+    })
+    return analysis

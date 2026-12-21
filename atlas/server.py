@@ -3,8 +3,9 @@ from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
-from .pipeline import run_auto_stages
+from .pipeline import run_auto_stages, run_confirm_stages
 
 app = FastAPI(title="ATLAS Local Core")
 app.add_middleware(
@@ -16,6 +17,25 @@ app.add_middleware(
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class ConfirmToolRequest(BaseModel):
+    saved_name: str
+    text: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    radius_m: float = 5000.0
+    privacy_approved: bool = False
+
+
+def _uploaded_photo_path(saved_name: str) -> Path:
+    if Path(saved_name).name != saved_name:
+        raise HTTPException(status_code=400, detail="Invalid uploaded photo name")
+
+    photo_path = UPLOAD_DIR / saved_name
+    if not photo_path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded photo was not found")
+    return photo_path
 
 
 @app.get("/health")
@@ -52,10 +72,28 @@ async def upload_photo(photo: UploadFile = File(...)):
 
 @app.post("/analyze")
 def analyze(saved_name: str):
-    if Path(saved_name).name != saved_name:
-        raise HTTPException(status_code=400, detail="Invalid uploaded photo name")
-
-    photo_path = UPLOAD_DIR / saved_name
-    if not photo_path.is_file():
-        raise HTTPException(status_code=404, detail="Uploaded photo was not found")
+    photo_path = _uploaded_photo_path(saved_name)
     return run_auto_stages(str(photo_path))
+
+
+@app.post("/tools/{tool_id}/run")
+def run_confirm_tool(tool_id: str, request: ConfirmToolRequest):
+    if tool_id not in {"ocr_poi", "facility_id_lookup"}:
+        raise HTTPException(status_code=404, detail="Unknown confirm-stage tool")
+    if not request.privacy_approved:
+        raise HTTPException(status_code=409, detail="Privacy review approval is required before network search")
+
+    photo_path = _uploaded_photo_path(request.saved_name)
+    try:
+        return run_confirm_stages(
+            str(photo_path),
+            tool_id,
+            text=request.text,
+            lat=request.lat,
+            lon=request.lon,
+            radius_m=request.radius_m,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Confirm-stage search failed: {error}") from error

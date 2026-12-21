@@ -31,11 +31,29 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         produced_clues=("location_candidates",),
         summary="Rank global locations and refine likely Korean candidates.",
     ),
+    "ocr_poi": ToolDefinition(
+        name="OCR + POI Search",
+        category="text/POI",
+        cost=1.5,
+        network=True,
+        prerequisites=("photo", "location_candidates",),
+        produced_clues=("text", "poi_matches",),
+        summary="Read local text, then search matching POI candidates within the selected region.",
+    ),
+    "facility_id_lookup": ToolDefinition(
+        name="Facility ID Pattern Match",
+        category="infrastructure",
+        cost=1.2,
+        network=True,
+        prerequisites=("photo", "text",),
+        produced_clues=("facility_id", "poi_matches",),
+        summary="Detect bus-stop, bridge, road-sign, and pole identifiers before approved lookup.",
+    ),
 }
 
 
 def recommend_tools(stage_status: dict[str, str]) -> list[dict[str, object]]:
-    """Return MVP-1 tool cards in execution order with honest stage states."""
+    """Return tool cards in execution order with honest stage states."""
     cards = []
     for tool_id, definition in TOOL_REGISTRY.items():
         status = stage_status.get(tool_id, "available")

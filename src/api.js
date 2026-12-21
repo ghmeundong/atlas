@@ -34,3 +34,24 @@ export async function analyzePhoto(savedName) {
 
   return result
 }
+
+export async function runConfirmTool(savedName, toolId, options = {}) {
+  const response = await fetch(`http://127.0.0.1:8000/tools/${encodeURIComponent(toolId)}/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      saved_name: savedName,
+      text: options.text ?? '',
+      lat: options.lat ?? null,
+      lon: options.lon ?? null,
+      radius_m: options.radius_m ?? 5000,
+      privacy_approved: options.privacyApproved ?? false,
+    }),
+  })
+
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(result?.detail || `Tool execution failed: ${response.status}`)
+  }
+  return result
+}

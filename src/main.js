@@ -1,5 +1,5 @@
 import './style.css'
-import { analyzePhoto, getHealth, uploadPhoto } from './api.js'
+import { analyzePhoto, getHealth, runConfirmTool, uploadPhoto } from './api.js'
 import { initializeAtlasMap } from './map.js'
 import { createLogTerminal, createCommandTerminal } from './terminal.js'
 
@@ -52,7 +52,7 @@ app.innerHTML = `
       </section>
     </aside>
   </main>
-  <div class="photo-modal" id="photo-modal" hidden>
+  <div class="photo-modal" id="photo-modal" hidden role="dialog" aria-modal="true" aria-label="Enlarged selected photo">
     <img id="photo-modal-image" alt="Enlarged selected photo">
   </div>
 `
@@ -66,10 +66,7 @@ let currentAnalysis = null
 
 const commandTerminal = createCommandTerminal(
   document.querySelector('#tool-input'),
-  (command) => {
-    evidenceLog.log(`COMMAND: ${command}`)
-    commandTerminal.write('\x1b[90mCommand queued for tool registry.\x1b[0m')
-  },
+  (command) => handleTerminalCommand(command),
 )
 
 const atlasMap = initializeAtlasMap(document.querySelector('#map'), (candidate) => {
@@ -101,6 +98,7 @@ const photoModalImage = document.querySelector('#photo-modal-image')
 
 let previewUrl = null
 let photoUploaded = false
+let uploadedSavedName = null
 
 const stageLabels = {
   completed: 'Completed',
@@ -136,8 +134,124 @@ function renderToolCards(analysis) {
     detail.className = 'tool-card-detail'
     detail.textContent = errors[tool.id] ?? `${tool.network ? 'Network tool' : 'Local tool'} · ${tool.category}`
     article.append(heading, description, detail)
+
+    if (tool.network && uploadedSavedName && !['completed', 'running'].includes(status)) {
+      const runButton = document.createElement('button')
+      runButton.type = 'button'
+      runButton.className = 'tool-run-button'
+      runButton.textContent = 'Review and run'
+      runButton.addEventListener('click', () => openConfirmReview(tool, article))
+      article.append(runButton)
+    }
+
     return article
   }))
+}
+
+function tokenizeCommand(command) {
+  const tokens = []
+  const pattern = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'|([^\s]+)/g
+  let match
+  while ((match = pattern.exec(command)) !== null) {
+    if (match[1] !== undefined) tokens.push(match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\'))
+    else if (match[2] !== undefined) tokens.push(match[2])
+    else tokens.push(match[3])
+  }
+  return tokens
+}
+
+async function handleTerminalCommand(command) {
+  evidenceLog.log(`COMMAND: ${command}`)
+  const tokens = tokenizeCommand(command)
+  if (tokens[0] !== 'atlas' || tokens[1] !== 'tool') {
+    commandTerminal.write('\x1b[90mUsage: atlas tool ocr_poi --text "text" --privacy-approved [--lat lat --lon lon]\x1b[0m')
+    return
+  }
+
+  const toolId = tokens[2]
+  if (!['ocr_poi', 'facility_id_lookup'].includes(toolId)) {
+    commandTerminal.write(`\x1b[31mUnknown tool: ${toolId || '(missing)'}\x1b[0m`)
+    return
+  }
+
+  let text = ''
+  let privacyApproved = false
+  let lat = currentAnalysis?.result?.lat ?? null
+  let lon = currentAnalysis?.result?.lon ?? null
+  for (let index = 3; index < tokens.length; index += 1) {
+    if (tokens[index] === '--text') text = tokens[index + 1] ?? ''
+    if (tokens[index] === '--privacy-approved') privacyApproved = true
+    if (tokens[index] === '--lat') lat = Number(tokens[index + 1])
+    if (tokens[index] === '--lon') lon = Number(tokens[index + 1])
+  }
+
+  if (!uploadedSavedName || !currentAnalysis) {
+    commandTerminal.write('\x1b[31mUpload and analyze a photo first.\x1b[0m')
+    return
+  }
+  if (!text.trim()) {
+    commandTerminal.write('\x1b[31mSearch text is missing. Review OCR text and add --text.\x1b[0m')
+    return
+  }
+  if (!privacyApproved) {
+    commandTerminal.write('\x1b[31mPrivacy review is required. Add --privacy-approved.\x1b[0m')
+    return
+  }
+
+  const tool = { id: toolId, name: toolId === 'ocr_poi' ? 'OCR + POI Search' : 'Facility ID Pattern Match' }
+  await executeConfirmTool(tool, text, lat, lon)
+}
+
+function openConfirmReview(tool, article) {
+  if (!uploadedSavedName || !currentAnalysis) {
+    evidenceLog.log('Upload and analyze a photo before running a network tool.', 'error')
+    return
+  }
+
+  const text = currentAnalysis.ocr?.sign_names?.join(' ') || currentAnalysis.ocr?.text || ''
+  const lat = currentAnalysis.result?.lat
+  const lon = currentAnalysis.result?.lon
+  const encodedText = JSON.stringify(text)
+  const locationArgs = lat !== null && lat !== undefined && lon !== null && lon !== undefined
+    ? ` --lat ${lat} --lon ${lon}`
+    : ''
+  const command = `atlas tool ${tool.id}${text ? ` --text ${encodedText}` : ''} --privacy-approved${locationArgs}`
+
+  setTerminalHeight(Math.max(terminalHeight, 220))
+  evidenceLog.log(`Prepared terminal command: ${command}`, 'info')
+  commandTerminal.write('\x1b[90mReview OCR text, then press Enter to execute.\x1b[0m')
+  commandTerminal.setCommand(command)
+}
+
+async function executeConfirmTool(tool, text = '', lat = null, lon = null) {
+  if (!uploadedSavedName || !currentAnalysis) return
+
+  evidenceLog.log(`Running approved tool: ${tool.name}`, 'info')
+  try {
+    const result = await runConfirmTool(uploadedSavedName, tool.id, {
+      text,
+      lat: lat ?? currentAnalysis.result?.lat,
+      lon: lon ?? currentAnalysis.result?.lon,
+      privacyApproved: true,
+    })
+    currentAnalysis = result
+    exportButton.disabled = false
+    renderToolCards(result)
+    renderCandidateBoard(result)
+    atlasMap.setResult(result.result, result.evidence)
+
+    for (const query of result.confirm?.queries ?? []) {
+      evidenceLog.log(`POI query: ${query}`, 'info')
+    }
+    for (const evidence of result.evidence.filter((item) => item.stage === 'ocr_poi' || item.stage === 'facility_id')) {
+      evidenceLog.log(evidence.detail, evidence.lat === null ? 'error' : 'success')
+    }
+    evidenceLog.log(`Approved tool complete: ${result.confirm?.matches_added ?? 0} network matches`, 'success')
+    commandTerminal.write(`\x1b[32m${result.confirm?.matches_added ?? 0} network matches added\x1b[0m`)
+  } catch (error) {
+    evidenceLog.log(error.message, 'error')
+    commandTerminal.write(`\x1b[31m${error.message}\x1b[0m`)
+  }
 }
 
 function renderCandidateBoard(analysis) {
@@ -239,6 +353,7 @@ async function selectPhoto(file) {
 
   evidenceLog.log(`Photo uploaded: ${uploadedPhoto.savedName}`, 'success')
   photoUploaded = true
+  uploadedSavedName = uploadedPhoto.savedName
   dropZone.classList.add('locked')
   imagePanel.classList.add('uploaded')
 
@@ -391,14 +506,15 @@ getHealth()
   })
 
 function openPhotoModal() {
-  if (!photoUploaded || photoPreview.hidden) return
-  photoModalImage.src = photoPreview.src
+  if (!photoPreview.src || photoPreview.hidden) return
+  photoModalImage.src = photoPreview.currentSrc || photoPreview.src
   photoModal.hidden = false
 }
 
 function closePhotoModal() {
   photoModal.hidden = true
   photoModalImage.removeAttribute('src')
+  if (!photoPreview.hidden) photoPreview.focus({ preventScroll: true })
 }
 
 photoPreview.addEventListener('click', (event) => {
