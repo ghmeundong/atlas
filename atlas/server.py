@@ -51,5 +51,11 @@ async def upload_photo(photo: UploadFile = File(...)):
 
 
 @app.post("/analyze")
-def analyze(photo_path: str):
-    return run_auto_stages(photo_path)
+def analyze(saved_name: str):
+    if Path(saved_name).name != saved_name:
+        raise HTTPException(status_code=400, detail="Invalid uploaded photo name")
+
+    photo_path = UPLOAD_DIR / saved_name
+    if not photo_path.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded photo was not found")
+    return run_auto_stages(str(photo_path))

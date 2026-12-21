@@ -18,6 +18,9 @@ export function createLogTerminal(element) {
       cursor: '#d2d6dc',
       yellow: '#e6b800',
       selectionBackground: '#343942',
+      scrollbarSliderBackground: '#34383f',
+      scrollbarSliderHoverBackground: '#4b515a',
+      scrollbarSliderActiveBackground: '#5c636e',
     },
   })
 
@@ -59,6 +62,9 @@ export function createCommandTerminal(element, onCommand) {
       cursor: '#ffffff',
       yellow: '#e6b800',
       selectionBackground: '#343942',
+      scrollbarSliderBackground: '#34383f',
+      scrollbarSliderHoverBackground: '#4b515a',
+      scrollbarSliderActiveBackground: '#5c636e',
       black: '#090b0d',
       white: '#ffffff',
     },

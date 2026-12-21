@@ -1,5 +1,5 @@
 import './style.css'
-import { getHealth, uploadPhoto } from './api.js'
+import { analyzePhoto, getHealth, uploadPhoto } from './api.js'
 import { initializeAtlasMap } from './map.js'
 import { createLogTerminal, createCommandTerminal } from './terminal.js'
 
@@ -8,6 +8,9 @@ const app = document.querySelector('#app')
 app.innerHTML = `
   <header class="top-bar">
     <div id="candidate-summary">ATLAS: Location unknown</div>
+    <div class="top-actions">
+      <button type="button" id="export-result" title="Export analysis as JSON" disabled>Export JSON</button>
+    </div>
   </header>
   <main class="workspace">
     <aside class="left-panel">
@@ -39,8 +42,14 @@ app.innerHTML = `
     </section>
 
     <aside class="tool-panel">
-      <h2>Tool Recommendations</h2>
-      <div id="tool-list">Waiting for tool registry</div>
+      <section class="tool-section">
+        <h2>Tool Recommendations</h2>
+        <div id="tool-list">Waiting for analysis</div>
+      </section>
+      <section class="candidate-section">
+        <h2>Candidate Board</h2>
+        <div id="candidate-list">No candidates</div>
+      </section>
     </aside>
   </main>
   <div class="photo-modal" id="photo-modal" hidden>
@@ -49,7 +58,11 @@ app.innerHTML = `
 `
 
 const summary = document.querySelector('#candidate-summary')
+const toolList = document.querySelector('#tool-list')
+const candidateList = document.querySelector('#candidate-list')
+const exportButton = document.querySelector('#export-result')
 const evidenceLog = createLogTerminal(document.querySelector('#evidence-list'))
+let currentAnalysis = null
 
 const commandTerminal = createCommandTerminal(
   document.querySelector('#tool-input'),
@@ -60,14 +73,16 @@ const commandTerminal = createCommandTerminal(
 )
 
 const atlasMap = initializeAtlasMap(document.querySelector('#map'), (candidate) => {
-  if (!candidate.lat || !candidate.lon) {
+  if (candidate.lat === null || candidate.lon === null) {
     summary.textContent = 'ATLAS: Location unknown'
     return
   }
 
-  const candidateText = `ATLAS: ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} · ${candidate.radius ? `${(candidate.radius / 1000).toFixed(1)} km radius` : 'Unknown radius'} · ${candidate.confidence}`
+  const candidateText = `ATLAS: ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} · ${candidate.radius < 1000 ? `${Math.round(candidate.radius)} m` : `${(candidate.radius / 1000).toFixed(1)} km`} radius · ${candidate.confidence}`
   summary.textContent = candidateText
-  evidenceLog.log(`${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} - manual candidate selected`, 'success')
+  if (candidate.source === 'manual') {
+    evidenceLog.log(`${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} - manual candidate selected`, 'success')
+  }
 })
 
 const centerPanel = document.querySelector('.center-panel')
@@ -86,6 +101,98 @@ const photoModalImage = document.querySelector('#photo-modal-image')
 
 let previewUrl = null
 let photoUploaded = false
+
+const stageLabels = {
+  completed: 'Completed',
+  running: 'Running',
+  available: 'Available',
+  unavailable: 'Unavailable',
+  failed: 'Failed',
+  no_candidates: 'No candidates',
+}
+
+function renderToolCards(analysis) {
+  const tools = analysis?.recommendations ?? [
+    { id: 'exif', name: 'EXIF Metadata', category: 'metadata', summary: 'Extract GPS and capture metadata locally.', status: 'available' },
+    { id: 'geoclip', name: 'GeoCLIP Global + Korea', category: 'candidate generation', summary: 'Rank global locations and refine likely Korean candidates.', status: 'available' },
+  ]
+  const errors = analysis?.stage_errors ?? {}
+
+  toolList.replaceChildren(...tools.map((tool) => {
+    const status = analysis?.stages?.[tool.id] ?? tool.status
+    const article = document.createElement('article')
+    article.className = `tool-card state-${status}`
+    const heading = document.createElement('div')
+    heading.className = 'tool-card-heading'
+    const name = document.createElement('strong')
+    name.textContent = tool.name
+    const state = document.createElement('span')
+    state.textContent = stageLabels[status] ?? status
+    heading.append(name, state)
+
+    const description = document.createElement('p')
+    description.textContent = tool.summary
+    const detail = document.createElement('p')
+    detail.className = 'tool-card-detail'
+    detail.textContent = errors[tool.id] ?? `${tool.network ? 'Network tool' : 'Local tool'} · ${tool.category}`
+    article.append(heading, description, detail)
+    return article
+  }))
+}
+
+function renderCandidateBoard(analysis) {
+  const candidates = analysis?.candidates ?? []
+  candidateList.replaceChildren()
+  if (!candidates.length) {
+    const emptyState = document.createElement('p')
+    emptyState.className = 'candidate-empty-state'
+    emptyState.textContent = 'No candidates found'
+    candidateList.append(emptyState)
+    return
+  }
+
+  candidates.slice(0, 10).forEach((candidate, index) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'candidate-row'
+    const title = document.createElement('strong')
+    title.textContent = `${String(index + 1).padStart(2, '0')}  ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)}`
+    const sources = [...new Set(candidate.evidences.map((item) => item.stage.toUpperCase()))]
+    const detail = document.createElement('span')
+    detail.textContent = `${sources.join(' + ') || 'Evidence'} · score ${candidate.score.toFixed(3)}`
+    button.append(title, detail)
+    button.addEventListener('click', () => {
+      const evidence = candidate.evidences[0]
+      atlasMap.setCandidate(candidate.lat, candidate.lon, {
+        radius: evidence?.radius_m ?? 10_000,
+        confidence: analysis.result.confidence,
+        source: 'candidate board',
+      })
+      atlasMap.focusCandidate(candidate.lat, candidate.lon, evidence?.radius_m ?? 10_000)
+      currentAnalysis.result = {
+        ...currentAnalysis.result,
+        lat: candidate.lat,
+        lon: candidate.lon,
+        radius_m: evidence?.radius_m ?? currentAnalysis.result.radius_m,
+      }
+    })
+    candidateList.append(button)
+  })
+}
+
+function exportAnalysis() {
+  if (!currentAnalysis) return
+  const blob = new Blob([JSON.stringify(currentAnalysis, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'atlas-analysis.json'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+exportButton.addEventListener('click', exportAnalysis)
+renderToolCards(null)
 
 function fitLeftPanelToPhoto() {
   if (!photoPreview.naturalWidth || !photoPreview.naturalHeight) return
@@ -119,17 +226,74 @@ async function selectPhoto(file) {
   dropZoneLabel.hidden = true
   evidenceLog.log(`Uploading: ${file.name}`, 'info')
 
+  let uploadedPhoto
   try {
-    const result = await uploadPhoto(file)
-    evidenceLog.log(`Photo uploaded: ${result.savedName}`, 'success')
-    photoUploaded = true
-    dropZone.disabled = true
-    dropZone.classList.add('locked')
-    imagePanel.classList.add('uploaded')
+    uploadedPhoto = await uploadPhoto(file)
   } catch (error) {
     evidenceLog.log(error.message, 'error')
     photoPreview.hidden = true
     dropZoneLabel.hidden = false
+    fitLeftPanelToPhoto()
+    return
+  }
+
+  evidenceLog.log(`Photo uploaded: ${uploadedPhoto.savedName}`, 'success')
+  photoUploaded = true
+  dropZone.classList.add('locked')
+  imagePanel.classList.add('uploaded')
+
+  try {
+    evidenceLog.log('Running local EXIF analysis...', 'info')
+    renderToolCards({ stages: { exif: 'running', geoclip: 'running' } })
+    const analysis = await analyzePhoto(uploadedPhoto.savedName)
+    currentAnalysis = analysis
+    exportButton.disabled = false
+    renderToolCards(analysis)
+    renderCandidateBoard(analysis)
+    atlasMap.setResult(analysis.result, analysis.evidence)
+
+    const { latitude, longitude, gps_direction_degrees: direction } = analysis.metadata
+
+    if (latitude !== null && longitude !== null) {
+      const gpsEvidence = analysis.evidence.find((item) => item.stage === 'exif')
+      atlasMap.setCandidate(latitude, longitude, {
+        radius: gpsEvidence?.radius_m,
+        confidence: 'medium',
+        source: 'EXIF GPS (unverified)',
+      })
+      evidenceLog.log(
+        `EXIF GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} ±${gpsEvidence?.radius_m ?? 30} m (unverified)`,
+        'success',
+      )
+      if (direction !== null) atlasMap.setCameraDirection(latitude, longitude, direction)
+    } else {
+      evidenceLog.log('EXIF analysis complete: no GPS coordinates found', 'info')
+    }
+
+    for (const candidate of analysis.candidates.slice(0, 10)) {
+      const candidateStages = [...new Set(candidate.evidences.map((item) => item.stage))]
+      evidenceLog.log(
+        `Candidate ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} · ${candidateStages.join('+')} · score ${candidate.score.toFixed(3)}`,
+        'info',
+      )
+    }
+    for (const contradiction of analysis.result.contradictions) {
+      evidenceLog.log(contradiction, 'error')
+    }
+    if (analysis.stage_errors.geoclip) {
+      evidenceLog.log(`GeoCLIP unavailable: ${analysis.stage_errors.geoclip}`, 'error')
+    }
+
+    for (const [label, value] of [
+      ['Capture time', analysis.metadata.datetime_original],
+      ['Camera', [analysis.metadata.camera_make, analysis.metadata.camera_model].filter(Boolean).join(' ')],
+      ['35 mm focal length', analysis.metadata.focal_length_35mm ? `${analysis.metadata.focal_length_35mm} mm` : null],
+    ]) {
+      if (value) evidenceLog.log(`${label}: ${value}`, 'info')
+    }
+  } catch (error) {
+    evidenceLog.log(`Analysis failed: ${error.message}`, 'error')
+    renderToolCards({ stages: { exif: 'completed', geoclip: 'failed' }, stage_errors: { geoclip: error.message } })
   }
 
   fitLeftPanelToPhoto()

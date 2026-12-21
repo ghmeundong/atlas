@@ -128,6 +128,43 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
     contradictionLayer,
     setCandidate,
     clearCandidate,
+    setResult(result, evidence = []) {
+      evidenceLayer.clearLayers()
+      for (const item of evidence) {
+        if (item.lat === null || item.lon === null) continue
+        const marker = L.circleMarker([item.lat, item.lon], {
+          radius: item.stage === 'exif' ? 6 : 4,
+          color: item.stage === 'exif' ? '#38bdf8' : '#f59e0b',
+          fillOpacity: 0.8,
+          weight: 1,
+        })
+        marker.bindPopup(`${item.stage.toUpperCase()} · ${item.detail}`)
+        evidenceLayer.addLayer(marker)
+      }
+
+      if (result.lat === null || result.lon === null) {
+        clearCandidate()
+        return
+      }
+      setCandidate(result.lat, result.lon, {
+        radius: result.radius_m,
+        confidence: result.confidence,
+        source: 'analysis result',
+      })
+
+      const points = evidence
+        .filter((item) => item.lat !== null && item.lon !== null)
+        .map((item) => [item.lat, item.lon])
+      if (points.length > 1) {
+        map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 12 })
+      } else {
+        map.setView([result.lat, result.lon], result.radius_m < 1000 ? 13 : 9)
+      }
+    },
+    focusCandidate(lat, lon, radius = radiusMeters) {
+      const zoom = radius < 1000 ? 13 : radius < 20_000 ? 9 : 7
+      map.setView([lat, lon], zoom)
+    },
     setCameraDirection(lat, lon, bearingDegrees, angleDegrees = 35) {
       if (cameraDirection) map.removeLayer(cameraDirection)
 

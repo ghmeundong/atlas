@@ -20,3 +20,17 @@ export async function uploadPhoto(file) {
 
   return result
 }
+
+export async function analyzePhoto(savedName) {
+  const query = new URLSearchParams({ saved_name: savedName })
+  const response = await fetch(`http://127.0.0.1:8000/analyze?${query}`, {
+    method: 'POST',
+  })
+
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(result?.detail || `Analysis failed: ${response.status}`)
+  }
+
+  return result
+}
