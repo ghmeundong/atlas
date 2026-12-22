@@ -515,5 +515,22 @@ geo-sleuth scripts are MIT, so terrain.py and sun.py components can be excerpted
 12. MVP roadmap
 MVP-1: EXIF + GeoCLIP (Korea gallery) + candidate board + tool card UI + result output. Verify one photo runs through the auto stage end to end
 MVP-2: OCR + POI search (OSM Overpass first, Kakao Local API if needed), facility ID pattern matching, confirm-stage adapters
+MVP-2.5: Validate external-service paths, add confirm-stage manual reverse-image search, and gate local VLM clue extraction on first-pass results
 MVP-3: Crosswalk/node-link DBs and specification filter, user inference input UI (photo marking, review-style input)
-MVP-4: Skyline matching + shadow verification + satellite/roadview comparison, confidence calibration
+MVP-4: Skyline matching + shadow verification + satellite/roadview comparison, full confidence calibration
+
+MVP-2.5 plan
+Goal: Add useful location clues after MVP-2 without running expensive VLM analysis unconditionally. Reverse-image search is a user-approved manual web workflow, not an automated search API.
+
+Before implementation, verify that users can submit a photo to Google Lens and Yandex Images and bring result URLs/descriptions back to ATLAS. Select one primary and one fallback. If neither workflow is usable, do not build a purported automatic integration; support pasted result URLs/descriptions only or defer the feature. Verify Kakao Local API key issuance, quotas, and result-retention terms; check Naver Local availability and terms; demote OSM Overpass to a fallback. Also record roadview API and image-comparison permissions, satellite-tile caching/reuse terms, and the full crosswalk-data retrieval/application process. Record provider, check date, limitations, and fallback in `docs/DATA.md`; do not cache or redistribute data with unclear permission.
+
+Implementation order:
+1. Immediately after MVP-2, run an initial diagnostic on 20 photos with known coordinates. Report median error, the share of answers within a stated radius, and failure types. This is a smoke/diagnostic sample, not enough to claim calibrated percentages or per-scene performance.
+2. Add evidence provenance fields: `source_group`, `tool`, `run_id`, `tool_version`, `attachments`, and `raw_output_ref`.
+3. Run `clue_extract` locally after lightweight EXIF, file-metadata, and GeoCLIP analysis only when GPS is absent, candidates remain widely split, or a clue can unlock a relevant next tool. Map night/sky clues to night tools and sign clues to OCR/POI. Load models sequentially and preserve progress and failure reasons.
+4. After explicit approval, `reverse_image` opens the selected provider in a browser. The approval UI identifies the outbound image and destination; the user chooses the original or a crop, then pastes result URLs/descriptions. The VLM structures pasted results while preserving their raw text and source. No automated login, unofficial API, or unauthorized result scraping is in scope.
+5. Use MapLibre GL. Treat online tiles as a separate approval item, disclose that the viewed candidate region is sent to the tile provider, and cache only where provider terms permit. Keep offline PMTiles as an optional data pack.
+
+Exit criteria: a selected reverse-image workflow can register pasted results as source-linked evidence without implying API automation; clue flags conditionally recommend follow-up tools and avoid unnecessary VLM/night runs; no network request occurs before approval and each tool declares what it sends; diagnostic and provider/terms findings are recorded with unsupported paths visible.
+
+Out of scope: purchasing/automating a paid reverse-image API, full score/confidence calibration, roadview/satellite matching, and nationwide crosswalk DB construction. Full calibration and larger evaluation remain in MVP-4.

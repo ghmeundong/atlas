@@ -139,6 +139,12 @@ Commit messages in Korean, one line: what changed and why.
 MVP roadmap
 MVP-1: EXIF + GeoCLIP (Korea gallery) + candidate board + tool card UI + result output
 MVP-2: OCR + POI search, facility ID pattern matching, confirm-stage adapters
+MVP-2.5: Validate external-service paths; add confirm-stage manual reverse-image search and clue-gated local VLM extraction. Run a 20-photo diagnostic immediately after MVP-2; keep it diagnostic, not calibration.
 MVP-3: Crosswalk/node-link DBs and specification filter, user inference input UI
 MVP-4: Skyline matching + shadow verification + satellite/roadview comparison, confidence calibration
+
+MVP-2.5 scope and gates
+Before implementation, validate the Lens/Yandex user-mediated workflow and select a primary/fallback, or defer reverse-image support to pasted URLs/descriptions only. Check POI API access/quotas/retention terms and record roadview, satellite-tile, and crosswalk-data restrictions in `docs/DATA.md`. Do not claim an automated reverse-image API or cache data with unclear permissions.
+
+Run local `clue_extract` only after lightweight first-pass analysis indicates it can resolve missing GPS, split candidates, or unlock a relevant tool. Reverse-image search requires explicit approval; show the outbound image and destination, accept pasted results, and preserve raw result provenance. Add `source_group`, `tool`, `run_id`, `tool_version`, `attachments`, and `raw_output_ref` to evidence provenance. Online map tiles are separately approved because the candidate region is disclosed to the tile provider; cache only as permitted by provider terms. MVP-2.5 does not include paid API automation or full confidence calibration, which remains in MVP-4.
 Do not build features from a later MVP early. Interfaces (Evidence, registry registration) are final-form from the start.
