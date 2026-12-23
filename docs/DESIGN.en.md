@@ -534,3 +534,5 @@ Implementation order:
 Exit criteria: a selected reverse-image workflow can register pasted results as source-linked evidence without implying API automation; clue flags conditionally recommend follow-up tools and avoid unnecessary VLM/night runs; no network request occurs before approval and each tool declares what it sends; diagnostic and provider/terms findings are recorded with unsupported paths visible.
 
 Out of scope: purchasing/automating a paid reverse-image API, full score/confidence calibration, roadview/satellite matching, and nationwide crosswalk DB construction. Full calibration and larger evaluation remain in MVP-4.
+
+For every confirm-stage tool, `Review and run` inserts the prepared command into the terminal and waits for the user to press Enter. It never executes immediately. OCR/POI, facility lookup, reverse-image provider opening, and pasted reverse-image results all use the same review-and-terminal-execution rule.

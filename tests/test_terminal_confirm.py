@@ -22,6 +22,26 @@ class TerminalConfirmRegressionTests(unittest.TestCase):
         self.assertIn("--privacy-approved", main_js)
         self.assertIn("sign_names?.join", main_js)
 
+    def test_reverse_image_review_requires_provider_and_source_fields(self):
+        main_js = (PROJECT_ROOT / "src" / "main.js").read_text(encoding="utf-8")
+        api_js = (PROJECT_ROOT / "src" / "api.js").read_text(encoding="utf-8")
+
+        self.assertIn("openReverseImageProvider", main_js)
+        self.assertIn("Google Lens", main_js)
+        self.assertIn("Yandex Images", main_js)
+        self.assertIn("--open-provider", main_js)
+        self.assertIn("--result-url", main_js)
+        self.assertIn("--result-text", main_js)
+        self.assertIn("openReverseImageProvider", api_js)
+        self.assertIn("commandTerminal.setCommand(command)", main_js)
+
+    def test_maplibre_online_tiles_require_confirmation(self):
+        map_js = (PROJECT_ROOT / "src" / "map.js").read_text(encoding="utf-8")
+
+        self.assertIn("maplibregl", map_js)
+        self.assertIn("Enable online OSM tiles", map_js)
+        self.assertIn("window.confirm", map_js)
+
     def test_facility_lookup_review_preserves_full_ocr_text(self):
         main_js = (PROJECT_ROOT / "src" / "main.js").read_text(encoding="utf-8")
 

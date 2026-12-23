@@ -55,7 +55,7 @@ These principles define the architecture. Changes that conflict with them requir
 User executes, system recommends. Tools are run by the user. The system judges the current evidence and recommends the next tool. Do not turn this into an autonomous agent that chains tool calls on its own.
 Three execution modes.
 Auto: local tools with mechanical result interpretation. Run immediately on upload.
-Confirm: tools that send photo or candidate data over the network. The system recommends, the user approves with one click.
+Confirm: tools that send photo or candidate data over the network. The system recommends and `Review and run` always inserts a terminal command. The user reviews the command and executes it with Enter; OCR, POI, facility, reverse-image, and future confirm-stage tools follow this same rule. Reverse-image provider opening and pasted-result registration are both explicit terminal commands.
 Manual: tools that need user judgment or input (skyline matching, satellite/roadview comparison, resection).
 No time limit. Runtime is not a constraint. Prefer accuracy over speed: larger models, higher quantization, and CPU offload are all acceptable. Do not add time budgets that cut off auto execution.
 Evidence accumulation, not a waterfall. Each tool returns Evidence (coordinates, error radius, weight, explanation, attachments) that accumulates on the candidate board. A failed stage never stops the process. Contradicting evidence is penalized and stays visible.
@@ -139,7 +139,7 @@ Commit messages in Korean, one line: what changed and why.
 MVP roadmap
 MVP-1: EXIF + GeoCLIP (Korea gallery) + candidate board + tool card UI + result output
 MVP-2: OCR + POI search, facility ID pattern matching, confirm-stage adapters
-MVP-2.5: Validate external-service paths; add confirm-stage manual reverse-image search and clue-gated local VLM extraction. Run a 20-photo diagnostic immediately after MVP-2; keep it diagnostic, not calibration.
+ㄱMVP-2.5: Validate external-service paths; add confirm-stage manual reverse-image search and clue-gated local VLM extraction. Run a 20-photo diagnostic immediately after MVP-2; keep it diagnostic, not calibration.
 MVP-3: Crosswalk/node-link DBs and specification filter, user inference input UI
 MVP-4: Skyline matching + shadow verification + satellite/roadview comparison, confidence calibration
 

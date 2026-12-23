@@ -2,51 +2,6 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 
-export function createLogTerminal(element) {
-  const terminal = new Terminal({
-    cursorBlink: false,
-    cursorStyle: 'block',
-    convertEol: true,
-    disableStdin: true,
-    fontFamily: 'Consolas, "Courier New", monospace',
-    fontSize: 13,
-    lineHeight: 1.25,
-    scrollback: 2000,
-    theme: {
-      background: '#0a0c0e',
-      foreground: '#d2d6dc',
-      cursor: '#d2d6dc',
-      yellow: '#e6b800',
-      selectionBackground: '#343942',
-      scrollbarSliderBackground: '#34383f',
-      scrollbarSliderHoverBackground: '#4b515a',
-      scrollbarSliderActiveBackground: '#5c636e',
-    },
-  })
-
-  const fitAddon = new FitAddon()
-  terminal.loadAddon(fitAddon)
-  terminal.open(element)
-  fitAddon.fit()
-
-  terminal.writeln('\x1b[90mEvidence log\x1b[0m')
-  terminal.writeln('\x1b[33m~$ATLAS>\x1b[0m \x1b[90mWaiting for evidence...\x1b[0m')
-
-  const observer = new ResizeObserver(() => fitAddon.fit())
-  observer.observe(element)
-
-  return {
-    terminal,
-    log(message, type = 'info') {
-      const prefix = type === 'error' ? '\x1b[31m[ERROR]\x1b[0m'
-        : type === 'success' ? '\x1b[32m[OK]\x1b[0m'
-          : '\x1b[36m[INFO]\x1b[0m'
-      terminal.writeln(`\x1b[33m~$ATLAS>\x1b[0m ${prefix} ${message}`)
-      terminal.scrollToBottom()
-    },
-  }
-}
-
 export function createCommandTerminal(element, onCommand) {
   const terminal = new Terminal({
     cursorBlink: true,
@@ -77,27 +32,45 @@ export function createCommandTerminal(element, onCommand) {
 
   let command = ''
   let cursor = 0
+  let preparedCommandText = null
+  let executing = false
 
   const promptText = '~$ATLAS> '
 
   function renderCommand() {
-    terminal.write('\r\x1b[K')
+    terminal.write('\x1b[?7l')
+    terminal.write('\r\x1b[2K\x1b[0J')
     terminal.write('\x1b[33m~$ATLAS>\x1b[0m ')
-    terminal.write('\x1b[37m' + command)
-    const remaining = command.length - cursor
+
+    const available = Math.max(1, terminal.cols - promptText.length - 1)
+    const visibleStart = cursor > available
+      ? Math.max(0, cursor - available)
+      : 0
+    const visible = command.slice(visibleStart, visibleStart + available)
+    terminal.write('\x1b[37m' + visible)
+
+    const visibleCursor = cursor - visibleStart
+    const remaining = visible.length - visibleCursor
     if (remaining > 0) terminal.write(`\x1b[${remaining}D`)
+    terminal.write('\x1b[?7h')
   }
 
   terminal.write('\x1b[33m~$ATLAS>\x1b[0m ')
 
   terminal.onData((data) => {
-    if (data === '\r') {
+    if (data === '\r' || data === '\n') {
+      if (executing) return
+      executing = true
       terminal.writeln('')
       const entered = command.trim()
       if (entered) onCommand(entered)
       command = ''
       cursor = 0
+      preparedCommandText = null
       terminal.write('\x1b[33m~$ATLAS>\x1b[0m ')
+      window.setTimeout(() => {
+        executing = false
+      }, 300)
       return
     }
 
@@ -170,7 +143,11 @@ export function createCommandTerminal(element, onCommand) {
 
   terminal.focus()
 
-  const observer = new ResizeObserver(() => fitAddon.fit())
+  let commandFitFrame = 0
+  const observer = new ResizeObserver(() => {
+    window.cancelAnimationFrame(commandFitFrame)
+    commandFitFrame = window.requestAnimationFrame(() => fitAddon.fit())
+  })
   observer.observe(element)
 
   return {
@@ -181,6 +158,12 @@ export function createCommandTerminal(element, onCommand) {
     },
     setCommand(text) {
       const safeText = String(text).replace(/[\r\n]/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ')
+      if (preparedCommandText === safeText) {
+        terminal.focus()
+        return
+      }
+      preparedCommandText = safeText
+      executing = false
       command = safeText
       cursor = safeText.length
       renderCommand()

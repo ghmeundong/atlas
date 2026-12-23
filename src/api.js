@@ -35,6 +35,17 @@ export async function analyzePhoto(savedName) {
   return result
 }
 
+export async function openReverseImageProvider(provider, outboundImage, privacyApproved) {
+  const response = await fetch('http://127.0.0.1:8000/tools/reverse-image/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, outbound_image: outboundImage, privacy_approved: privacyApproved }),
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(result?.detail || `Could not open provider: ${response.status}`)
+  return result
+}
+
 export async function runConfirmTool(savedName, toolId, options = {}) {
   const response = await fetch(`http://127.0.0.1:8000/tools/${encodeURIComponent(toolId)}/run`, {
     method: 'POST',
@@ -46,6 +57,12 @@ export async function runConfirmTool(savedName, toolId, options = {}) {
       lon: options.lon ?? null,
       radius_m: options.radius_m ?? 5000,
       privacy_approved: options.privacyApproved ?? false,
+      provider: options.provider ?? '',
+      result_urls: options.resultUrls ?? [],
+      result_text: options.resultText ?? '',
+      result_lat: options.resultLat ?? null,
+      result_lon: options.resultLon ?? null,
+      outbound_image: options.outboundImage ?? 'original',
     }),
   })
 

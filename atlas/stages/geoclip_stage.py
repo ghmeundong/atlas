@@ -137,6 +137,9 @@ def run_geoclip_stage(photo_path: str) -> list[Evidence]:
 			radius_m=radius_m,
 			weight=GEOCLIP_WEIGHT * float(probability),
 			detail=f"GeoCLIP {gallery_label} rank {rank} (gallery probability {probability:.4f})",
+			source_group="local-first-pass",
+			tool="geoclip",
+			tool_version="geoclip-v1",
 		)
 		for rank, (coordinate, probability) in enumerate(
 			zip(coordinate_rows, probability_values, strict=True),

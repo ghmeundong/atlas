@@ -92,6 +92,9 @@ def run_exif_stage(photo_path: str) -> dict[str, Any]:
 				radius_m=EXIF_GPS_RADIUS_M,
 				weight=EXIF_GPS_WEIGHT,
 				detail="EXIF GPS coordinates (not independently verified)",
+				source_group="local-first-pass",
+				tool="exif",
+				tool_version="exif-v1",
 			)
 		)
 

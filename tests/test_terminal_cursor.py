@@ -16,6 +16,15 @@ class TerminalCursorTests(unittest.TestCase):
         self.assertIn("data === '\\x1b[F'", terminal_js)
         self.assertIn("data === '\\x1b[3~'", terminal_js)
 
+    def test_terminal_prevents_prepared_command_redraw_and_repeat(self):
+        terminal_js = (PROJECT_ROOT / "src" / "terminal.js").read_text(encoding="utf-8")
+
+        self.assertIn("preparedCommandText", terminal_js)
+        self.assertIn("executing = true", terminal_js)
+        self.assertIn("\\x1b[?7l", terminal_js)
+        self.assertIn("\\x1b[2K\\x1b[0J", terminal_js)
+        self.assertIn("if (preparedCommandText === safeText)", terminal_js)
+
     def test_terminal_supports_mouse_cursor_positioning(self):
         terminal_js = (PROJECT_ROOT / "src" / "terminal.js").read_text(encoding="utf-8")
 

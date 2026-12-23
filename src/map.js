@@ -1,202 +1,422 @@
-import L from 'leaflet'
-import 'leaflet/dist/leaflet.css'
+import * as maplibregl from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker-dev.mjs?url'
 
-export function initializeAtlasMap(mapElement, onCandidateChange) {
-  const map = L.map(mapElement, {
-    center: [36.5, 127.8],
-    zoom: 7,
-    zoomControl: true,
+maplibregl.setWorkerUrl(maplibreWorkerUrl)
+
+const KOREA_CENTER = [127.8, 36.5]
+const KOREA_CITIES = [
+  ['Seoul', 126.9780, 37.5665],
+  ['Busan', 129.0756, 35.1796],
+  ['Incheon', 126.7052, 37.4563],
+  ['Daegu', 128.6014, 35.8714],
+  ['Daejeon', 127.3845, 36.3504],
+  ['Gwangju', 126.8514, 35.1595],
+  ['Jeju', 126.5312, 33.4996],
+]
+
+function koreaReferenceGrid() {
+  const features = []
+  for (let longitude = 124; longitude <= 130; longitude += 2) {
+    features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[longitude, 33], [longitude, 39]] } })
+  }
+  for (let latitude = 33; latitude <= 39; latitude += 1) {
+    features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[124, latitude], [130, latitude]] } })
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+function circlePolygon([lon, lat], radiusMeters, points = 64) {
+  const coordinates = []
+  const earthRadius = 6378137
+  for (let index = 0; index <= points; index += 1) {
+    const angle = (index / points) * Math.PI * 2
+    const dx = radiusMeters * Math.cos(angle)
+    const dy = radiusMeters * Math.sin(angle)
+    const longitude = lon + (dx / earthRadius) * (180 / Math.PI) / Math.cos(lat * Math.PI / 180)
+    const latitude = lat + (dy / earthRadius) * (180 / Math.PI)
+    coordinates.push([longitude, latitude])
+  }
+  return { type: 'Polygon', coordinates: [coordinates] }
+}
+
+function cameraFan([lon, lat], bearingDegrees, angleDegrees = 35) {
+  const lengthMeters = 12000
+  const halfAngle = angleDegrees / 2
+  const earthRadius = 6378137
+  const toPoint = (bearing) => {
+    const angularDistance = lengthMeters / earthRadius
+    const bearingRadians = bearing * Math.PI / 180
+    const lat1 = lat * Math.PI / 180
+    const lon1 = lon * Math.PI / 180
+    const lat2 = Math.asin(
+      Math.sin(lat1) * Math.cos(angularDistance)
+      + Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearingRadians),
+    )
+    const lon2 = lon1 + Math.atan2(
+      Math.sin(bearingRadians) * Math.sin(angularDistance) * Math.cos(lat1),
+      Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2),
+    )
+    return [lon2 * 180 / Math.PI, lat2 * 180 / Math.PI]
+  }
+  return {
+    type: 'Polygon',
+    coordinates: [[[lon, lat], toPoint(bearingDegrees - halfAngle), toPoint(bearingDegrees), toPoint(bearingDegrees + halfAngle), [lon, lat]]],
+  }
+}
+
+function attachDraggableMapControl(map, element, handle, getObstacle) {
+  let offsetX = 0
+  let offsetY = 0
+  let drag = null
+  const edge = 8
+
+  function clampPosition(left, top, width, height, mapBounds) {
+    return {
+      left: Math.max(mapBounds.left + edge, Math.min(mapBounds.right - width - edge, left)),
+      top: Math.max(mapBounds.top + edge, Math.min(mapBounds.bottom - height - edge, top)),
+    }
+  }
+
+  function rangesOverlap(start, end, obstacleStart, obstacleEnd) {
+    return start < obstacleEnd && end > obstacleStart
+  }
+
+  function intersects(left, top, width, height, obstacle) {
+    return left < obstacle.right
+      && left + width > obstacle.left
+      && top < obstacle.bottom
+      && top + height > obstacle.top
+  }
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || event.target.closest('button')) return
+    event.preventDefault()
+    event.stopPropagation()
+    drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    handle.setPointerCapture(event.pointerId)
+    handle.classList.add('is-dragging')
   })
 
-  const baseTile = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors',
-  }).addTo(map)
+  handle.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return
+    event.preventDefault()
+    event.stopPropagation()
 
-  let candidateMarker = null
-  let candidateCircle = null
-  let evidenceLayer = L.featureGroup().addTo(map)
-  let contradictionLayer = L.featureGroup().addTo(map)
-  let cameraDirection = null
+    const current = element.getBoundingClientRect()
+    const mapBounds = map.getContainer().getBoundingClientRect()
+    const obstacle = getObstacle()?.getBoundingClientRect()
+    const deltaX = event.clientX - drag.x
+    const deltaY = event.clientY - drag.y
+    let next = clampPosition(
+      current.left + deltaX,
+      current.top + deltaY,
+      current.width,
+      current.height,
+      mapBounds,
+    )
 
-  const radiusMeters = 1000
+    if (obstacle) {
+      if (rangesOverlap(current.top, current.bottom, obstacle.top, obstacle.bottom)) {
+        if (deltaX > 0 && current.right <= obstacle.left && next.left + current.width > obstacle.left) {
+          next.left = obstacle.left - current.width
+        } else if (deltaX < 0 && current.left >= obstacle.right && next.left < obstacle.right) {
+          next.left = obstacle.right
+        }
+      }
+
+      if (rangesOverlap(next.left, next.left + current.width, obstacle.left, obstacle.right)) {
+        if (deltaY > 0 && current.bottom <= obstacle.top && next.top + current.height > obstacle.top) {
+          next.top = obstacle.top - current.height
+        } else if (deltaY < 0 && current.top >= obstacle.bottom && next.top < obstacle.bottom) {
+          next.top = obstacle.bottom
+        }
+      }
+
+      next = clampPosition(next.left, next.top, current.width, current.height, mapBounds)
+      if (intersects(next.left, next.top, current.width, current.height, obstacle)) {
+        next = { left: current.left, top: current.top }
+      }
+    }
+
+    offsetX += next.left - current.left
+    offsetY += next.top - current.top
+    element.style.transform = `translate(${offsetX}px, ${offsetY}px)`
+    drag.x = event.clientX
+    drag.y = event.clientY
+  })
+
+  const finishDragging = (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return
+    event.stopPropagation()
+    drag = null
+    handle.classList.remove('is-dragging')
+  }
+  handle.addEventListener('pointerup', finishDragging)
+  handle.addEventListener('pointercancel', finishDragging)
+}
+
+export function initializeAtlasMap(mapElement, onCandidateChange) {
+  const map = new maplibregl.Map({
+    container: mapElement,
+    style: {
+      version: 8,
+      sources: {},
+      layers: [{ id: 'blank-background', type: 'background', paint: { 'background-color': '#0c0e10' } }],
+    },
+    center: KOREA_CENTER,
+    zoom: 7,
+  })
+
+  map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right')
+  const navigationGroup = map.getContainer().querySelector('.maplibregl-ctrl-top-right .maplibregl-ctrl-group')
+  if (navigationGroup) {
+    const navigationHandle = document.createElement('div')
+    navigationHandle.className = 'map-nav-drag-handle'
+    navigationHandle.title = 'Drag to move map controls'
+    navigationHandle.setAttribute('aria-label', 'Drag to move map controls')
+    navigationGroup.prepend(navigationHandle)
+    attachDraggableMapControl(map, navigationGroup, navigationHandle, () => map.getContainer().querySelector('.map-controls'))
+  }
+
+  const emptyPoint = { type: 'FeatureCollection', features: [] }
+
+  async function enableVectorTiles(button = null) {
+    if (map.getSource('openmaptiles')) {
+      map.getContainer().querySelector('[data-action="online"]')?.remove()
+      return
+    }
+
+    if (button) {
+      button.disabled = true
+      button.textContent = 'Loading vector map...'
+    }
+
+    try {
+      const response = await fetch('https://tiles.openfreemap.org/styles/liberty')
+      if (!response.ok) throw new Error(`Vector map request failed: ${response.status}`)
+      const vectorStyle = await response.json()
+      const appStyle = map.getStyle()
+
+      for (const layer of vectorStyle.layers) {
+        if (layer.type !== 'symbol' || !layer.layout?.['text-field']) continue
+        layer.layout['text-rotation-alignment'] = 'viewport'
+        layer.layout['text-pitch-alignment'] = 'viewport'
+      }
+
+      map.setStyle({
+        ...vectorStyle,
+        sources: { ...vectorStyle.sources, ...appStyle.sources },
+        layers: [
+          ...vectorStyle.layers,
+          ...appStyle.layers.filter((layer) => layer.id !== 'blank-background'),
+        ],
+      })
+
+      map.getContainer().querySelector('[data-action="online"]')?.remove()
+    } catch (error) {
+      console.error(error)
+      if (button) {
+        button.disabled = false
+        button.textContent = 'Enable vector map'
+      }
+    }
+  }
+
+  map.on('load', () => {
+    if (map.getSource('candidate')) return
+
+    map.addSource('candidate', { type: 'geojson', data: emptyPoint })
+    map.addSource('candidate-radius', { type: 'geojson', data: emptyPoint })
+    map.addSource('evidence', { type: 'geojson', data: emptyPoint })
+    map.addSource('contradictions', { type: 'geojson', data: emptyPoint })
+    map.addSource('camera-direction', { type: 'geojson', data: emptyPoint })
+    map.addSource('korea-grid', { type: 'geojson', data: koreaReferenceGrid() })
+    map.addSource('korea-cities', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [
+        ...KOREA_CITIES.map(([name, lon, lat]) => ({ type: 'Feature', properties: { name }, geometry: { type: 'Point', coordinates: [lon, lat] } })),
+      ] },
+    })
+
+    map.addLayer({ id: 'korea-grid-lines', type: 'line', source: 'korea-grid', paint: { 'line-color': '#30343a', 'line-width': 0.6, 'line-opacity': 0.9 } })
+    map.addLayer({ id: 'korea-city-points', type: 'circle', source: 'korea-cities', paint: { 'circle-radius': 3, 'circle-color': '#8b95a1', 'circle-opacity': 0.75 } })
+
+    KOREA_CITIES.forEach(([name, longitude, latitude]) => {
+      const markerElement = document.createElement('div')
+      markerElement.className = 'map-city-marker'
+      const label = document.createElement('span')
+      label.className = 'map-city-label'
+      label.textContent = name
+      markerElement.appendChild(label)
+      new maplibregl.Marker({ element: markerElement, anchor: 'top', rotationAlignment: 'viewport' })
+        .setLngLat([longitude, latitude])
+        .addTo(map)
+    })
+
+    map.addLayer({ id: 'candidate-radius-fill', type: 'fill', source: 'candidate-radius', paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.12 } })
+    map.addLayer({ id: 'candidate-radius-line', type: 'line', source: 'candidate-radius', paint: { 'line-color': '#2563eb', 'line-width': 2 } })
+    map.addLayer({ id: 'candidate-points', type: 'circle', source: 'candidate', paint: { 'circle-radius': 7, 'circle-color': '#3b82f6', 'circle-stroke-color': '#2563eb', 'circle-stroke-width': 2 } })
+    map.addLayer({ id: 'evidence-points', type: 'circle', source: 'evidence', paint: { 'circle-radius': 5, 'circle-color': '#f59e0b', 'circle-stroke-color': '#d97706', 'circle-stroke-width': 1 } })
+    map.addLayer({ id: 'contradiction-points', type: 'circle', source: 'contradictions', paint: { 'circle-radius': 6, 'circle-color': '#ef4444', 'circle-stroke-color': '#991b1b', 'circle-stroke-width': 1 } })
+    map.addLayer({ id: 'camera-direction-fill', type: 'fill', source: 'camera-direction', paint: { 'fill-color': '#fbbf24', 'fill-opacity': 0.16 } })
+    map.addLayer({ id: 'camera-direction-line', type: 'line', source: 'camera-direction', paint: { 'line-color': '#f59e0b', 'line-width': 1 } })
+
+    map.on('click', 'evidence-points', (event) => {
+      const feature = event.features?.[0]
+      if (!feature) return
+      new maplibregl.Popup().setLngLat(feature.geometry.coordinates).setHTML(`<strong>${feature.properties.stage}</strong><br>${feature.properties.detail}`).addTo(map)
+    })
+
+    const alreadyApproved = sessionStorage.getItem('atlas-vector-map-approved') === '1'
+    if (alreadyApproved) {
+      enableVectorTiles()
+    } else {
+      window.setTimeout(() => {
+        const approved = window.confirm('The viewed map region will be requested from OpenFreeMap servers. Enable the vector map with upright labels?')
+        if (!approved) return
+        sessionStorage.setItem('atlas-vector-map-approved', '1')
+        enableVectorTiles()
+      }, 100)
+    }
+  })
+
+  let currentCandidate = null
+  let cameraDirectionVisible = true
+  let evidenceVisible = true
 
   function clearCandidate() {
-    if (candidateMarker) {
-      map.removeLayer(candidateMarker)
-      candidateMarker = null
-    }
-    if (candidateCircle) {
-      map.removeLayer(candidateCircle)
-      candidateCircle = null
-    }
-    if (cameraDirection) {
-      map.removeLayer(cameraDirection)
-      cameraDirection = null
-    }
+    currentCandidate = null
+    if (map.getSource('candidate')) map.getSource('candidate').setData(emptyPoint)
+    if (map.getSource('candidate-radius')) map.getSource('candidate-radius').setData(emptyPoint)
     onCandidateChange({ lat: null, lon: null, radius: null, confidence: 'unknown', source: null })
   }
 
   function setCandidate(lat, lon, options = {}) {
-    clearCandidate()
-
-    candidateMarker = L.circleMarker([lat, lon], {
-      radius: 7,
-      color: '#2563eb',
-      fillColor: '#3b82f6',
-      fillOpacity: 0.9,
-      weight: 2,
-    }).addTo(map)
-
-    candidateCircle = L.circle([lat, lon], {
-      radius: options.radius || radiusMeters,
-      color: '#2563eb',
-      fillColor: '#3b82f6',
-      fillOpacity: 0.12,
-      weight: 2,
-    }).addTo(map)
-
-    candidateMarker.bindTooltip('Selected candidate', { permanent: false })
-    onCandidateChange({
-      lat,
-      lon,
-      radius: options.radius || radiusMeters,
-      confidence: options.confidence || 'low',
-      source: options.source || 'manual pin',
-    })
+    const radius = options.radius || 1000
+    currentCandidate = { lat, lon, radius }
+    if (map.getSource('candidate')) {
+      map.getSource('candidate').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } }] })
+      map.getSource('candidate-radius').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: circlePolygon([lon, lat], radius) }] })
+    }
+    onCandidateChange({ lat, lon, radius, confidence: options.confidence || 'low', source: options.source || 'manual pin' })
   }
 
   map.on('click', (event) => {
-    setCandidate(event.latlng.lat, event.latlng.lng)
+    if (event.originalEvent.target.closest('.maplibregl-control-container')) return
+    setCandidate(event.lngLat.lat, event.lngLat.lng)
   })
 
-  const controls = L.control({ position: 'topright' })
-  controls.onAdd = () => {
-    const container = L.DomUtil.create('div', 'map-controls')
-    container.innerHTML = `
-      <strong>Map layers</strong>
-      <label><input type="checkbox" data-layer="candidate" checked> Candidate</label>
-      <label><input type="checkbox" data-layer="evidence" checked> Evidence</label>
-      <label><input type="checkbox" data-layer="contradictions" checked> Contradictions</label>
-      <label><input type="checkbox" data-layer="direction" checked> Camera direction</label>
-      <button type="button" data-action="clear">Clear candidate</button>
-    `
+  class MapControls {
+    onAdd() {
+      this.container = document.createElement('div')
+      this.container.className = 'maplibregl-ctrl map-controls'
+      this.container.innerHTML = `
+        <div class="map-controls-header">
+          <strong>Map layers</strong>
+          <button type="button" class="map-controls-toggle" aria-label="Minimize map layers" title="Minimize map layers" aria-expanded="true">−</button>
+        </div>
+        <div class="map-controls-content">
+          <label><input type="checkbox" data-layer="candidate" checked> Candidate</label>
+          <label><input type="checkbox" data-layer="evidence" checked> Evidence</label>
+          <label><input type="checkbox" data-layer="direction" checked> Camera direction</label>
+          <button type="button" data-action="clear">Clear candidate</button>
+          <button type="button" data-action="online">Enable vector map</button>
+        </div>
+      `
+      const header = this.container.querySelector('.map-controls-header')
+      const toggle = this.container.querySelector('.map-controls-toggle')
+      const content = this.container.querySelector('.map-controls-content')
+      const maximizeIcon = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M5 1H1V5M9 1H13V5M13 9V13H9M5 13H1V9" stroke="currentColor" stroke-width="1.25" stroke-linecap="square"/></svg>'
+      attachDraggableMapControl(map, this.container, header, () => navigationGroup)
 
-    L.DomEvent.disableClickPropagation(container)
+      toggle.addEventListener('click', () => {
+        content.hidden = !content.hidden
+        toggle.setAttribute('aria-expanded', String(!content.hidden))
+        toggle.setAttribute('aria-label', content.hidden ? 'Expand map layers' : 'Minimize map layers')
+        toggle.title = content.hidden ? 'Expand map layers' : 'Minimize map layers'
+        toggle.innerHTML = content.hidden ? maximizeIcon : '−'
+      })
 
-    container.querySelector('[data-action="clear"]').addEventListener('click', clearCandidate)
-
-    container.querySelector('[data-layer="candidate"]').addEventListener('change', (event) => {
-      const visible = event.target.checked
-      if (candidateMarker) visible ? candidateMarker.addTo(map) : map.removeLayer(candidateMarker)
-      if (candidateCircle) visible ? candidateCircle.addTo(map) : map.removeLayer(candidateCircle)
-    })
-
-    container.querySelector('[data-layer="evidence"]').addEventListener('change', (event) => {
-      event.target.checked ? evidenceLayer.addTo(map) : map.removeLayer(evidenceLayer)
-    })
-
-    container.querySelector('[data-layer="contradictions"]').addEventListener('change', (event) => {
-      event.target.checked ? contradictionLayer.addTo(map) : map.removeLayer(contradictionLayer)
-    })
-
-    container.querySelector('[data-layer="direction"]').addEventListener('change', (event) => {
-      if (!cameraDirection) return
-      event.target.checked ? cameraDirection.addTo(map) : map.removeLayer(cameraDirection)
-    })
-
-    return container
+      this.container.querySelector('[data-action="clear"]').addEventListener('click', clearCandidate)
+      this.container.querySelector('[data-action="online"]').addEventListener('click', (event) => {
+        const approved = window.confirm('The viewed map region will be requested from OpenFreeMap servers. Enable the vector map with upright labels?')
+        if (!approved) return
+        sessionStorage.setItem('atlas-vector-map-approved', '1')
+        enableVectorTiles(event.target)
+      })
+      this.container.querySelector('[data-layer="candidate"]').addEventListener('change', (event) => {
+        for (const id of ['candidate-radius-fill', 'candidate-radius-line', 'candidate-points']) {
+          if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', event.target.checked ? 'visible' : 'none')
+        }
+      })
+      this.container.querySelector('[data-layer="evidence"]').addEventListener('change', (event) => {
+        evidenceVisible = event.target.checked
+        if (map.getLayer('evidence-points')) map.setLayoutProperty('evidence-points', 'visibility', evidenceVisible ? 'visible' : 'none')
+      })
+      this.container.querySelector('[data-layer="direction"]').addEventListener('change', (event) => {
+        cameraDirectionVisible = event.target.checked
+        for (const id of ['camera-direction-fill', 'camera-direction-line']) {
+          if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', cameraDirectionVisible ? 'visible' : 'none')
+        }
+      })
+      return this.container
+    }
+    onRemove() { this.container.remove() }
   }
-  controls.addTo(map)
+  map.addControl(new MapControls(), 'top-right')
 
-  const resetControl = L.control({ position: 'bottomright' })
-  resetControl.onAdd = () => {
-    const button = L.DomUtil.create('button', 'map-reset-button')
-    button.type = 'button'
-    button.textContent = 'Reset view'
-    button.title = 'Reset to Korea'
-    button.addEventListener('click', () => map.setView([36.5, 127.8], 7))
-    L.DomEvent.disableClickPropagation(button)
-    return button
+  class ResetControl {
+    onAdd() {
+      this.container = document.createElement('div')
+      this.container.className = 'maplibregl-ctrl map-reset-button'
+      this.container.textContent = 'Reset view'
+      this.container.title = 'Reset to Korea'
+      this.container.addEventListener('click', () => map.flyTo({ center: KOREA_CENTER, zoom: 7 }))
+      return this.container
+    }
+    onRemove() { this.container.remove() }
   }
-  resetControl.addTo(map)
+  map.addControl(new ResetControl(), 'bottom-right')
 
   return {
     map,
-    baseTile,
-    evidenceLayer,
-    contradictionLayer,
     setCandidate,
     clearCandidate,
     setResult(result, evidence = []) {
-      evidenceLayer.clearLayers()
-      for (const item of evidence) {
-        if (item.lat === null || item.lon === null) continue
-        const marker = L.circleMarker([item.lat, item.lon], {
-          radius: item.stage === 'exif' ? 6 : 4,
-          color: item.stage === 'exif' ? '#38bdf8' : '#f59e0b',
-          fillOpacity: 0.8,
-          weight: 1,
-        })
-        marker.bindPopup(`${item.stage.toUpperCase()} · ${item.detail}`)
-        evidenceLayer.addLayer(marker)
+      if (map.getSource('evidence')) {
+        const evidenceFeatures = evidence.filter((item) => item.lat !== null && item.lon !== null).map((item) => ({
+          type: 'Feature',
+          properties: { stage: item.stage || 'evidence', detail: item.detail || '' },
+          geometry: { type: 'Point', coordinates: [item.lon, item.lat] },
+        }))
+        map.getSource('evidence').setData({ type: 'FeatureCollection', features: evidenceFeatures })
       }
-
-      if (result.lat === null || result.lon === null) {
-        clearCandidate()
-        return
+      if (map.getSource('contradictions')) {
+        const contradictionFeatures = result.contradictions?.filter((item) => item.lat !== null && item.lon !== null).map((item) => ({
+          type: 'Feature',
+          properties: { stage: item.stage || 'contradiction', detail: item.detail || '' },
+          geometry: { type: 'Point', coordinates: [item.lon, item.lat] },
+        })) || []
+        map.getSource('contradictions').setData({ type: 'FeatureCollection', features: contradictionFeatures })
       }
-      setCandidate(result.lat, result.lon, {
-        radius: result.radius_m,
-        confidence: result.confidence,
-        source: 'analysis result',
-      })
-
-      const points = evidence
-        .filter((item) => item.lat !== null && item.lon !== null)
-        .map((item) => [item.lat, item.lon])
-      if (points.length > 1) {
-        map.fitBounds(L.latLngBounds(points), { padding: [40, 40], maxZoom: 12 })
+      if (result.camera) {
+        const { longitude, latitude, bearing } = result.camera
+        const fan = cameraFan([longitude, latitude], bearing, 35)
+        if (map.getSource('camera-direction')) {
+          map.getSource('camera-direction').setData(fan)
+        } else {
+          map.addSource('camera-direction', { type: 'geojson', data: fan })
+          map.addLayer({ id: 'camera-direction-fill', type: 'fill', source: 'camera-direction', paint: { 'fill-color': '#fbbf24', 'fill-opacity': 0.16 } })
+          map.addLayer({ id: 'camera-direction-line', type: 'line', source: 'camera-direction', paint: { 'line-color': '#f59e0b', 'line-width': 1 } })
+        }
       } else {
-        map.setView([result.lat, result.lon], result.radius_m < 1000 ? 13 : 9)
+        if (map.getSource('camera-direction')) {
+          map.removeLayer('camera-direction-fill')
+          map.removeLayer('camera-direction-line')
+          map.removeSource('camera-direction')
+        }
       }
-    },
-    focusCandidate(lat, lon, radius = radiusMeters) {
-      const zoom = radius < 1000 ? 13 : radius < 20_000 ? 9 : 7
-      map.setView([lat, lon], zoom)
-    },
-    setCameraDirection(lat, lon, bearingDegrees, angleDegrees = 35) {
-      if (cameraDirection) map.removeLayer(cameraDirection)
-
-      const start = L.latLng(lat, lon)
-      const lengthMeters = 12000
-      const halfAngle = angleDegrees / 2
-      const toPoint = (bearing) => {
-        const earthRadius = 6378137
-        const angularDistance = lengthMeters / earthRadius
-        const bearingRadians = bearing * Math.PI / 180
-        const lat1 = lat * Math.PI / 180
-        const lon1 = lon * Math.PI / 180
-        const lat2 = Math.asin(Math.sin(lat1) * Math.cos(angularDistance)
-          + Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearingRadians))
-        const lon2 = lon1 + Math.atan2(
-          Math.sin(bearingRadians) * Math.sin(angularDistance) * Math.cos(lat1),
-          Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2),
-        )
-        return [lat2 * 180 / Math.PI, lon2 * 180 / Math.PI]
-      }
-
-      cameraDirection = L.polygon([
-        start,
-        toPoint(bearingDegrees - halfAngle),
-        toPoint(bearingDegrees),
-        toPoint(bearingDegrees + halfAngle),
-      ], {
-        color: '#f59e0b',
-        fillColor: '#fbbf24',
-        fillOpacity: 0.16,
-        weight: 1,
-      }).addTo(map)
     },
   }
 }

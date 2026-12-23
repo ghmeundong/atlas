@@ -152,7 +152,10 @@ class Mvp1Tests(unittest.TestCase):
         self.assertEqual(result["stages"]["geoclip"], "unavailable")
         self.assertEqual(result["stage_errors"]["geoclip"], "GeoCLIP missing")
         self.assertEqual(result["result"].confidence, "unknown")
-        self.assertEqual([tool["id"] for tool in result["recommendations"]], ["exif", "geoclip", "ocr_poi", "facility_id_lookup"])
+        self.assertEqual(
+            [tool["id"] for tool in result["recommendations"]],
+            ["exif", "geoclip", "ocr_poi", "facility_id_lookup", "clue_extract", "reverse_image"],
+        )
 
 
 if __name__ == "__main__":

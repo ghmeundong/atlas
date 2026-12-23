@@ -49,6 +49,24 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         produced_clues=("facility_id", "poi_matches",),
         summary="Match facility references in OSM; utility-pole IDs have no public coordinate lookup.",
     ),
+    "clue_extract": ToolDefinition(
+        name="Conditional Local Clue Extract",
+        category="local clue/VLM",
+        cost=3.0,
+        network=False,
+        prerequisites=("photo", "first_pass_analysis"),
+        produced_clues=("sign_or_poi", "night_or_sky", "follow_up_tools"),
+        summary="Run a local clue model only after lightweight analysis opens a relevant clue gate.",
+    ),
+    "reverse_image": ToolDefinition(
+        name="Manual Reverse-Image Search",
+        category="external search",
+        cost=1.0,
+        network=True,
+        prerequisites=("photo", "privacy_approval"),
+        produced_clues=("reverse_image_result", "source_url"),
+        summary="Open Google Lens or Yandex manually, then paste approved results as source-linked evidence.",
+    ),
 }
 
 

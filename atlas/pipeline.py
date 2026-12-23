@@ -1,5 +1,7 @@
 from math import asin, cos, exp, radians, sin, sqrt
 from pathlib import Path
+from uuid import uuid4
+import re
 
 from .config import (
     CANDIDATE_MERGE_DISTANCE_M,
@@ -16,6 +18,7 @@ from .registry import recommend_tools
 from .stages.exif import run_exif_stage
 from .stages.geoclip_stage import run_geoclip_stage
 from .stages.ocr_poi import extract_facility_ids, extract_sign_names, run_ocr_stage
+from .stages.clue_extract import run_clue_extract, should_run_clue_extract
 
 
 def _distance_m(first: Evidence, second: Evidence) -> float:
@@ -104,6 +107,30 @@ def run_auto_stages(photo_path: str) -> dict:
         stage_errors["ocr"] = str(error)
 
     result, candidates = _build_result(evidence)
+
+    candidates_for_gate = candidates if 'candidates' in locals() else []
+    should_run, clue_reason = should_run_clue_extract(
+        metadata=exif_result["metadata"],
+        evidence=evidence,
+        candidates=candidates_for_gate,
+    )
+    clue_result = {"clues": [], "recommended_next_tools": [], "detail": clue_reason, "ran": False}
+    if should_run:
+        try:
+            clue_result = run_clue_extract(photo_path, ocr_result["text"])
+            clue_result["ran"] = True
+            clue_result["gate_reason"] = clue_reason
+            stage_status["clue_extract"] = "completed"
+        except Exception as error:
+            clue_result.update({"ran": False, "gate_reason": clue_reason})
+            stage_status["clue_extract"] = "failed"
+            stage_errors["clue_extract"] = str(error)
+    else:
+        clue_result["gate_reason"] = clue_reason
+        stage_status["clue_extract"] = "gated"
+
+    stage_status.setdefault("reverse_image", "available")
+
     return {
         "photo": Path(photo_path).name,
         "status": "ready",
@@ -115,6 +142,7 @@ def run_auto_stages(photo_path: str) -> dict:
         "stage_errors": stage_errors,
         "recommendations": recommend_tools(stage_status),
         "ocr": ocr_result,
+        "clue_extract": clue_result,
     }
 
 
@@ -126,6 +154,12 @@ def run_confirm_stages(
     lat: float | None = None,
     lon: float | None = None,
     radius_m: float = OVERPASS_DEFAULT_RADIUS_M,
+    provider: str = "",
+    result_urls: list[str] | None = None,
+    result_text: str = "",
+    result_lat: float | None = None,
+    result_lon: float | None = None,
+    outbound_image: str = "original",
 ) -> dict:
     """Run an explicitly approved network stage and merge evidence onto the board."""
     analysis = run_auto_stages(photo_path)
@@ -133,8 +167,69 @@ def run_confirm_stages(
     stage_status = dict(analysis["stages"])
     stage_errors = dict(analysis["stage_errors"])
 
-    if tool_id not in {"ocr_poi", "facility_id_lookup"}:
+    if tool_id not in {"ocr_poi", "facility_id_lookup", "reverse_image"}:
         raise ValueError(f"Unsupported confirm-stage tool: {tool_id}")
+
+    if tool_id == "reverse_image":
+        provider = provider.strip() or "Unknown provider"
+        urls = [url.strip() for url in (result_urls or []) if url.strip()]
+        pasted = result_text.strip()
+        if not urls and not pasted:
+            raise ValueError("Paste at least one reverse-image result URL or description")
+
+        parsed_lat = result_lat
+        parsed_lon = result_lon
+        if parsed_lat is None or parsed_lon is None:
+            coordinate_match = re.search(r"(-?\d+(?:\.\d+)?)\s*[,;]\s*(-?\d+(?:\.\d+)?)", pasted)
+            if coordinate_match:
+                parsed_lat = float(coordinate_match.group(1))
+                parsed_lon = float(coordinate_match.group(2))
+
+        run_id = uuid4().hex
+        detail = f"Manual reverse-image result submitted via {provider}"
+        if outbound_image:
+            detail += f" using the {outbound_image} image"
+        if urls:
+            detail += "; sources: " + ", ".join(urls)
+        if pasted:
+            detail += "; result: " + pasted
+
+        evidence.append(Evidence(
+            stage="reverse_image",
+            lat=parsed_lat,
+            lon=parsed_lon,
+            radius_m=50.0,
+            weight=5.0,
+            detail=detail,
+            network=True,
+            source_group="user-confirmed-external",
+            tool="reverse_image",
+            run_id=run_id,
+            tool_version="manual-paste-v1",
+            attachments=[outbound_image, *urls],
+            raw_output_ref=f"manual://{provider}/{run_id}",
+        ))
+        stage_status["reverse_image"] = "completed"
+        result, candidates = _build_result(evidence)
+        analysis.update({
+            "status": "ready",
+            "evidence": evidence,
+            "candidates": candidates,
+            "result": result,
+            "stages": stage_status,
+            "stage_errors": stage_errors,
+            "recommendations": recommend_tools(stage_status),
+            "confirm": {
+                "tool_id": tool_id,
+                "provider": provider,
+                "result_urls": urls,
+                "matches_added": 1,
+                "automated_search": False,
+                "outbound_image": outbound_image,
+                "run_id": run_id,
+            },
+        })
+        return analysis
 
     center_lat = lat
     center_lon = lon

@@ -85,6 +85,46 @@ class Mvp2Tests(unittest.TestCase):
         evidence = [item for item in result["evidence"] if item.stage == "facility_id"]
         self.assertEqual(len(evidence), 1)
 
+    def test_reverse_image_pasted_result_preserves_provenance(self):
+        with TemporaryDirectory() as directory:
+            photo = Path(directory) / "photo.png"
+            photo.write_bytes(b"image")
+
+            with (
+                patch("atlas.pipeline.run_geoclip_stage", return_value=[]),
+                patch("atlas.pipeline.run_ocr_stage", return_value={
+                    "text": "", "sign_names": [], "facility_ids": []
+                }),
+            ):
+                result = run_confirm_stages(
+                    str(photo),
+                    "reverse_image",
+                    provider="Google Lens",
+                    result_urls=["https://example.com/result"],
+                    result_text="Matched place 37.497,127.027",
+                    outbound_image="crop",
+                )
+
+        evidence = [item for item in result["evidence"] if item.stage == "reverse_image"]
+        self.assertEqual(len(evidence), 1)
+        self.assertTrue(evidence[0].network)
+        self.assertEqual(evidence[0].source_group, "user-confirmed-external")
+        self.assertEqual(evidence[0].tool, "reverse_image")
+        self.assertIn("https://example.com/result", evidence[0].detail)
+        self.assertEqual(evidence[0].lat, 37.497)
+        self.assertEqual(evidence[0].lon, 127.027)
+        self.assertFalse(result["confirm"]["automated_search"])
+
+    def test_reverse_image_open_requires_privacy_approval(self):
+        request = server.ReverseImageOpenRequest(
+            provider="Google Lens",
+            outbound_image="original",
+            privacy_approved=False,
+        )
+        with self.assertRaises(HTTPException) as error:
+            server.open_reverse_image(request)
+        self.assertEqual(error.exception.status_code, 409)
+
     def test_confirm_endpoint_requires_privacy_approval(self):
         with TemporaryDirectory() as directory:
             photo = Path(directory) / "photo.png"
