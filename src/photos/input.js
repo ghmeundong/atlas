@@ -57,17 +57,24 @@ export function initializePhotoInput({
       return
     }
 
-    evidenceLog.log(`Photo uploaded: ${uploadedPhoto.savedName}`, 'success')
+    evidenceLog.log(`Photo uploaded: ${uploadedPhoto.savedName}`, 'success', 'PHOTO')
     state.photoUploaded = true
     state.uploadedSavedName = uploadedPhoto.savedName
     dropZone.classList.add('locked')
     imagePanel.classList.add('uploaded')
 
     try {
-      evidenceLog.log('Running local EXIF analysis...', 'info')
-      renderToolCards({ stages: { exif: 'running', geoclip: 'running' } })
+      evidenceLog.log('Starting automatic first-pass analysis...', 'running', 'ANALYSIS')
+      evidenceLog.log('Running EXIF metadata extraction...', 'running', 'EXIF')
+      evidenceLog.log('Running GeoCLIP candidate generation...', 'running', 'GEOCLIP')
+      evidenceLog.log('Running local OCR text extraction...', 'running', 'OCR')
+      evidenceLog.log('Evaluating whether the VLM clue gate should run...', 'running', 'VLM')
+      renderToolCards({ stages: { exif: 'running', geoclip: 'running', ocr: 'running', clue_extract: 'running' } })
       const analysis = await analyzePhoto(uploadedPhoto.savedName)
       state.currentAnalysis = analysis
+
+      evidenceLog.log(`Automatic stages complete: EXIF=${analysis.stages?.exif ?? 'unknown'}, GeoCLIP=${analysis.stages?.geoclip ?? 'unknown'}, OCR=${analysis.stages?.ocr ?? 'unknown'}, VLM=${analysis.stages?.clue_extract ?? 'unknown'}`, 'success', 'ANALYSIS')
+
       exportButton.disabled = false
       renderToolCards(analysis)
       renderCandidateBoard(analysis)
@@ -85,24 +92,43 @@ export function initializePhotoInput({
         evidenceLog.log(
           `EXIF GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} ±${gpsEvidence?.radius_m ?? 30} m (unverified)`,
           'success',
+          'EXIF',
         )
         if (direction !== null) atlasMap.setCameraDirection(latitude, longitude, direction)
       } else {
-        evidenceLog.log('EXIF analysis complete: no GPS coordinates found', 'info')
+        evidenceLog.log('EXIF analysis complete: no GPS coordinates found', 'info', 'EXIF')
       }
 
-      for (const candidate of analysis.candidates.slice(0, 10)) {
-        const candidateStages = [...new Set(candidate.evidences.map((item) => item.stage))]
+      const candidateJson = analysis.candidates.slice(0, 10).map((candidate, index) => ({
+        rank: index + 1,
+        lat: candidate.lat,
+        lon: candidate.lon,
+        score: Number(candidate.score.toFixed(3)),
+        stages: [...new Set(candidate.evidences.map((item) => item.stage))],
+        evidences: candidate.evidences.map((item) => ({
+          stage: item.stage,
+          detail: item.detail,
+          radius_m: item.radius_m,
+          weight: item.weight,
+          tool: item.tool,
+          tool_version: item.tool_version,
+        })),
+      }))
+
+      if (candidateJson[0]) {
         evidenceLog.log(
-          `Candidate ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} · ${candidateStages.join('+')} · score ${candidate.score.toFixed(3)}`,
+          `Top candidate: ${candidateJson[0].lat.toFixed(5)}, ${candidateJson[0].lon.toFixed(5)} · score ${candidateJson[0].score.toFixed(3)} · ${candidateJson[0].evidences.length} evidence items`,
           'info',
+          'CANDIDATE',
+          candidateJson,
         )
       }
+
       for (const contradiction of analysis.result.contradictions) {
-        evidenceLog.log(contradiction, 'error')
+        evidenceLog.log(contradiction, 'error', 'VERIFICATION')
       }
       if (analysis.stage_errors.geoclip) {
-        evidenceLog.log(`GeoCLIP unavailable: ${analysis.stage_errors.geoclip}`, 'error')
+        evidenceLog.log(`GeoCLIP unavailable: ${analysis.stage_errors.geoclip}`, 'error', 'GEOCLIP')
       }
 
       for (const [label, value] of [
@@ -110,10 +136,24 @@ export function initializePhotoInput({
         ['Camera', [analysis.metadata.camera_make, analysis.metadata.camera_model].filter(Boolean).join(' ')],
         ['35 mm focal length', analysis.metadata.focal_length_35mm ? `${analysis.metadata.focal_length_35mm} mm` : null],
       ]) {
-        if (value) evidenceLog.log(`${label}: ${value}`, 'info')
+        if (value) evidenceLog.log(`${label}: ${value}`, 'info', 'METADATA')
+      }
+
+      const ocrText = analysis.ocr?.text?.trim()
+      if (ocrText) evidenceLog.log(`OCR text detected: ${ocrText.slice(0, 500)}`, 'success', 'OCR')
+
+      const clueStage = analysis.clue_extract
+      if (clueStage?.ran) {
+        evidenceLog.log(`VLM clues: ${clueStage.clues.join(', ')}`, 'success', 'VLM')
+        if (clueStage.detail) evidenceLog.log(clueStage.detail, 'info', 'VLM')
+        if (clueStage.recommended_next_tools?.length) {
+          evidenceLog.log(`Recommended next tools: ${clueStage.recommended_next_tools.join(', ')}`, 'info', 'VLM')
+        }
+      } else if (clueStage?.gate_reason) {
+        evidenceLog.log(`VLM gate: ${clueStage.gate_reason}`, 'info', 'VLM')
       }
     } catch (error) {
-      evidenceLog.log(`Analysis failed: ${error.message}`, 'error')
+      evidenceLog.log(`Analysis failed: ${error.message}`, 'error', 'ANALYSIS')
       renderToolCards({ stages: { exif: 'completed', geoclip: 'failed' }, stage_errors: { geoclip: error.message } })
     }
 

@@ -4,10 +4,10 @@ export function initializeHealthStatus(evidenceLog) {
   getHealth()
     .then((status) => {
       document.querySelector('.top-bar').dataset.core = status.status
-      evidenceLog.log(`Python core status: ${status.status}`, 'success')
+      evidenceLog.log(`Python core status: ${status.status}`, 'success', 'SYSTEM')
     })
     .catch(() => {
       document.querySelector('.top-bar').dataset.core = 'offline'
-      evidenceLog.log('Python core is offline', 'error')
+      evidenceLog.log('Python core is offline', 'error', 'SYSTEM')
     })
 }

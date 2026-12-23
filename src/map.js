@@ -193,7 +193,7 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
     }
 
     try {
-      const response = await fetch('https://tiles.openfreemap.org/styles/liberty')
+      const response = await fetch('https://tiles.openfreemap.org/styles/dark')
       if (!response.ok) throw new Error(`Vector map request failed: ${response.status}`)
       const vectorStyle = await response.json()
       const appStyle = map.getStyle()
@@ -227,7 +227,9 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
     if (map.getSource('candidate')) return
 
     map.addSource('candidate', { type: 'geojson', data: emptyPoint })
+    map.addSource('ranked-candidate', { type: 'geojson', data: emptyPoint })
     map.addSource('candidate-radius', { type: 'geojson', data: emptyPoint })
+    map.addSource('ranked-candidate-radius', { type: 'geojson', data: emptyPoint })
     map.addSource('evidence', { type: 'geojson', data: emptyPoint })
     map.addSource('contradictions', { type: 'geojson', data: emptyPoint })
     map.addSource('camera-direction', { type: 'geojson', data: emptyPoint })
@@ -256,7 +258,10 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
 
     map.addLayer({ id: 'candidate-radius-fill', type: 'fill', source: 'candidate-radius', paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.12 } })
     map.addLayer({ id: 'candidate-radius-line', type: 'line', source: 'candidate-radius', paint: { 'line-color': '#2563eb', 'line-width': 2 } })
+    map.addLayer({ id: 'ranked-candidate-radius-fill', type: 'fill', source: 'ranked-candidate-radius', paint: { 'fill-color': '#ff1a1a', 'fill-opacity': 0.16 } })
+    map.addLayer({ id: 'ranked-candidate-radius-line', type: 'line', source: 'ranked-candidate-radius', paint: { 'line-color': '#ff1a1a', 'line-width': 2 } })
     map.addLayer({ id: 'candidate-points', type: 'circle', source: 'candidate', paint: { 'circle-radius': 7, 'circle-color': '#3b82f6', 'circle-stroke-color': '#2563eb', 'circle-stroke-width': 2 } })
+    map.addLayer({ id: 'ranked-candidate-points', type: 'circle', source: 'ranked-candidate', paint: { 'circle-radius': 7, 'circle-color': '#ff1a1a', 'circle-stroke-width': 0 } })
     map.addLayer({ id: 'evidence-points', type: 'circle', source: 'evidence', paint: { 'circle-radius': 5, 'circle-color': '#f59e0b', 'circle-stroke-color': '#d97706', 'circle-stroke-width': 1 } })
     map.addLayer({ id: 'contradiction-points', type: 'circle', source: 'contradictions', paint: { 'circle-radius': 6, 'circle-color': '#ef4444', 'circle-stroke-color': '#991b1b', 'circle-stroke-width': 1 } })
     map.addLayer({ id: 'camera-direction-fill', type: 'fill', source: 'camera-direction', paint: { 'fill-color': '#fbbf24', 'fill-opacity': 0.16 } })
@@ -285,26 +290,82 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
   let cameraDirectionVisible = true
   let evidenceVisible = true
 
+  function zoomForRadius(radiusMeters) {
+    if (radiusMeters >= 100_000) return 7
+    if (radiusMeters >= 50_000) return 8
+    if (radiusMeters >= 10_000) return 9
+    if (radiusMeters >= 5_000) return 10
+    if (radiusMeters >= 1_000) return 12
+    return 14
+  }
+
+  function focusCandidate(lat, lon, radiusMeters = 1000) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+
+    let moved = false
+    const move = () => {
+      if (moved) return
+      moved = true
+      map.stop()
+      map.flyTo({
+        center: [lon, lat],
+        zoom: zoomForRadius(radiusMeters),
+        duration: 900,
+        essential: true,
+      })
+    }
+
+    if (typeof map.isStyleLoaded === 'function' && map.isStyleLoaded()) {
+      move()
+      return
+    }
+
+    map.once('style.load', move)
+    window.setTimeout(move, 1500)
+  }
+
+  function setCameraDirection(lat, lon, bearing) {
+    if (lat === null || lon === null || bearing === null) return
+    const fan = {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        properties: {},
+        geometry: cameraFan([lon, lat], bearing, 35),
+      }],
+    }
+    if (map.getSource('camera-direction')) {
+      map.getSource('camera-direction').setData(fan)
+    }
+  }
+
   function clearCandidate() {
     currentCandidate = null
     if (map.getSource('candidate')) map.getSource('candidate').setData(emptyPoint)
+    if (map.getSource('ranked-candidate')) map.getSource('ranked-candidate').setData(emptyPoint)
     if (map.getSource('candidate-radius')) map.getSource('candidate-radius').setData(emptyPoint)
+    if (map.getSource('ranked-candidate-radius')) map.getSource('ranked-candidate-radius').setData(emptyPoint)
     onCandidateChange({ lat: null, lon: null, radius: null, confidence: 'unknown', source: null })
   }
 
   function setCandidate(lat, lon, options = {}) {
     const radius = options.radius || 1000
+    const isRankedCandidate = !options.userPlacedPin
     currentCandidate = { lat, lon, radius }
     if (map.getSource('candidate')) {
-      map.getSource('candidate').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } }] })
-      map.getSource('candidate-radius').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: circlePolygon([lon, lat], radius) }] })
+      const point = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } }] }
+      const radiusFeature = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: circlePolygon([lon, lat], radius) }] }
+      map.getSource('candidate').setData(isRankedCandidate ? emptyPoint : point)
+      map.getSource('ranked-candidate').setData(isRankedCandidate ? point : emptyPoint)
+      map.getSource('candidate-radius').setData(isRankedCandidate ? emptyPoint : radiusFeature)
+      map.getSource('ranked-candidate-radius').setData(isRankedCandidate ? radiusFeature : emptyPoint)
     }
     onCandidateChange({ lat, lon, radius, confidence: options.confidence || 'low', source: options.source || 'manual pin' })
   }
 
   map.on('click', (event) => {
     if (event.originalEvent.target.closest('.maplibregl-control-container')) return
-    setCandidate(event.lngLat.lat, event.lngLat.lng)
+    setCandidate(event.lngLat.lat, event.lngLat.lng, { userPlacedPin: true })
   })
 
   class MapControls {
@@ -346,7 +407,7 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
         enableVectorTiles(event.target)
       })
       this.container.querySelector('[data-layer="candidate"]').addEventListener('change', (event) => {
-        for (const id of ['candidate-radius-fill', 'candidate-radius-line', 'candidate-points']) {
+        for (const id of ['candidate-radius-fill', 'candidate-radius-line', 'ranked-candidate-radius-fill', 'ranked-candidate-radius-line', 'candidate-points', 'ranked-candidate-points']) {
           if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', event.target.checked ? 'visible' : 'none')
         }
       })
@@ -366,26 +427,15 @@ export function initializeAtlasMap(mapElement, onCandidateChange) {
   }
   map.addControl(new MapControls(), 'top-right')
 
-  class ResetControl {
-    onAdd() {
-      this.container = document.createElement('div')
-      this.container.className = 'maplibregl-ctrl map-reset-button'
-      this.container.textContent = 'Reset view'
-      this.container.title = 'Reset to Korea'
-      this.container.addEventListener('click', () => map.flyTo({ center: KOREA_CENTER, zoom: 7 }))
-      return this.container
-    }
-    onRemove() { this.container.remove() }
-  }
-  map.addControl(new ResetControl(), 'bottom-right')
-
   return {
     map,
     setCandidate,
+    focusCandidate,
+    setCameraDirection,
     clearCandidate,
     setResult(result, evidence = []) {
       if (map.getSource('evidence')) {
-        const evidenceFeatures = evidence.filter((item) => item.lat !== null && item.lon !== null).map((item) => ({
+        const evidenceFeatures = evidence.filter((item) => item.stage !== 'exif' && item.lat !== null && item.lon !== null).map((item) => ({
           type: 'Feature',
           properties: { stage: item.stage || 'evidence', detail: item.detail || '' },
           geometry: { type: 'Point', coordinates: [item.lon, item.lat] },

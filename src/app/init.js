@@ -43,7 +43,7 @@ export function initializeApp() {
     const candidateText = `ATLAS: ${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} · ${candidate.radius < 1000 ? `${Math.round(candidate.radius)} m` : `${(candidate.radius / 1000).toFixed(1)} km`} radius · ${candidate.confidence}`
     summary.textContent = candidateText
     if (candidate.source === 'manual') {
-      evidenceLog.log(`${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} - manual candidate selected`, 'success')
+      evidenceLog.log(`${candidate.lat.toFixed(5)}, ${candidate.lon.toFixed(5)} - manual candidate selected`, 'success', 'CANDIDATE')
     }
   })
 

@@ -1,51 +1,129 @@
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-
 export function createLogTerminal(element) {
-  const terminal = new Terminal({
-    cursorBlink: false,
-    cursorStyle: 'block',
-    convertEol: true,
-    disableStdin: true,
-    fontFamily: 'Consolas, "Courier New", monospace',
-    fontSize: 13,
-    lineHeight: 1.25,
-    scrollback: 2000,
-    theme: {
-      background: '#0a0c0e',
-      foreground: '#d2d6dc',
-      cursor: '#d2d6dc',
-      yellow: '#e6b800',
-      selectionBackground: '#343942',
-      scrollbarSliderBackground: '#34383f',
-      scrollbarSliderHoverBackground: '#4b515a',
-      scrollbarSliderActiveBackground: '#5c636e',
-    },
-  })
+  element.replaceChildren()
+  element.classList.add('evidence-log-list')
 
-  const fitAddon = new FitAddon()
-  terminal.loadAddon(fitAddon)
-  terminal.open(element)
-  fitAddon.fit()
+  function scrollToBottom() {
+    element.scrollTop = element.scrollHeight
+  }
 
-  terminal.writeln('\x1b[90mEvidence log\x1b[0m')
-  terminal.writeln('\x1b[33m~$ATLAS>\x1b[0m \x1b[90mWaiting for evidence...\x1b[0m')
+  function appendTextRow(message, type, category) {
+    const status = type === 'error' ? 'ERROR'
+      : type === 'success' ? 'OK'
+        : type === 'running' ? 'RUN'
+          : 'INFO'
+    const statusClass = type === 'error' ? 'error'
+      : type === 'success' ? 'success'
+        : type === 'running' ? 'running'
+          : 'info'
+    const task = String(category).toUpperCase().replace(/[^A-Z0-9_-]/g, '-')
 
-  let fitFrame = 0
-  const observer = new ResizeObserver(() => {
-    window.cancelAnimationFrame(fitFrame)
-    fitFrame = window.requestAnimationFrame(() => fitAddon.fit())
-  })
-  observer.observe(element)
+    const row = document.createElement('div')
+    row.className = 'evidence-log-row'
+
+    const statusElement = document.createElement('span')
+    statusElement.className = `evidence-log-status ${statusClass}`
+    statusElement.textContent = `[${status}]`
+
+    const taskElement = document.createElement('span')
+    taskElement.className = 'evidence-log-task'
+    taskElement.textContent = `[${task}]`
+
+    const messageElement = document.createElement('span')
+    messageElement.className = 'evidence-log-message'
+    messageElement.textContent = ` ${message}`
+
+    row.append(statusElement, taskElement, messageElement)
+    element.append(row)
+    scrollToBottom()
+  }
+
+  function appendHighlightedJson(element, value) {
+    const json = Array.isArray(value)
+      ? `${value.map((item) => JSON.stringify(item, null, 2)
+          .split('\n')
+          .map((line) => `  ${line}`)
+          .join('\n')).join(',\n')}\n}`
+      : JSON.stringify(value, null, 2)
+    const tokenPattern = /("(?:\\.|[^"\\])*"\s*:|"(?:\\.|[^"\\])*"|-?\b(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b|[{}\[\],])/g
+    let cursor = 0
+
+    for (const match of json.matchAll(tokenPattern)) {
+      if (match.index > cursor) {
+        element.append(document.createTextNode(json.slice(cursor, match.index)))
+      }
+
+      const token = match[0]
+      const span = document.createElement('span')
+      if (token.startsWith('"') && token.trimEnd().endsWith(':')) span.className = 'json-key'
+      else if (token.startsWith('"')) span.className = 'json-string'
+      else if (/^-/.test(token) || /^\d/.test(token)) span.className = 'json-number'
+      else if (/^(true|false)$/.test(token)) span.className = 'json-boolean'
+      else if (token === 'null') span.className = 'json-null'
+      else span.className = 'json-punctuation'
+
+      span.textContent = token
+      element.append(span)
+      cursor = match.index + token.length
+    }
+
+    if (cursor < json.length) {
+      element.append(document.createTextNode(json.slice(cursor)))
+    }
+  }
 
   return {
-    terminal,
-    log(message, type = 'info') {
-      const prefix = type === 'error' ? '\x1b[31m[ERROR]\x1b[0m'
-        : type === 'success' ? '\x1b[32m[OK]\x1b[0m'
-          : '\x1b[36m[INFO]\x1b[0m'
-      terminal.writeln(`\x1b[33m~$ATLAS>\x1b[0m ${prefix} ${message}`)
-      terminal.scrollToBottom()
+    terminal: null,
+    log(message, type = 'info', category = 'SYSTEM', payload = null) {
+      if (payload === null) {
+        appendTextRow(message, type, category)
+        return
+      }
+
+      const status = type === 'error' ? 'ERROR'
+        : type === 'success' ? 'OK'
+          : type === 'running' ? 'RUN'
+            : 'INFO'
+      const statusClass = type === 'error' ? 'error'
+        : type === 'success' ? 'success'
+          : type === 'running' ? 'running'
+            : 'info'
+      const task = String(category).toUpperCase().replace(/[^A-Z0-9_-]/g, '-')
+
+      const details = document.createElement('details')
+      details.className = 'evidence-log-details'
+
+      const summary = document.createElement('summary')
+      summary.className = 'evidence-log-row evidence-log-summary'
+
+      const statusElement = document.createElement('span')
+      statusElement.className = `evidence-log-status ${statusClass}`
+      statusElement.textContent = `[${status}]`
+
+      const taskElement = document.createElement('span')
+      taskElement.className = 'evidence-log-task'
+      taskElement.textContent = `[${task}]`
+
+      const messageElement = document.createElement('span')
+      messageElement.className = 'evidence-log-message'
+      messageElement.textContent = ` ${message}  { ... }`
+
+      const setCollapsedLabel = () => {
+        messageElement.textContent = details.open
+          ? ` ${message} {`
+          : ` ${message}  { ... }`
+      }
+      details.addEventListener('toggle', setCollapsedLabel)
+      setCollapsedLabel()
+
+      summary.append(statusElement, taskElement, messageElement)
+
+      const payloadElement = document.createElement('pre')
+      payloadElement.className = 'evidence-log-payload'
+      appendHighlightedJson(payloadElement, payload)
+
+      details.append(summary, payloadElement)
+      element.append(details)
+      scrollToBottom()
     },
   }
 }

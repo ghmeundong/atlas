@@ -7,7 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 class TerminalCursorTests(unittest.TestCase):
     def test_terminal_supports_cursor_movement_and_editing(self):
-        terminal_js = (PROJECT_ROOT / "src" / "terminal.js").read_text(encoding="utf-8")
+        terminal_js = (PROJECT_ROOT / "src" / "terminal" / "command.js").read_text(encoding="utf-8")
 
         self.assertIn("let cursor = 0", terminal_js)
         self.assertIn("data === '\\x1b[D'", terminal_js)
@@ -17,7 +17,7 @@ class TerminalCursorTests(unittest.TestCase):
         self.assertIn("data === '\\x1b[3~'", terminal_js)
 
     def test_terminal_prevents_prepared_command_redraw_and_repeat(self):
-        terminal_js = (PROJECT_ROOT / "src" / "terminal.js").read_text(encoding="utf-8")
+        terminal_js = (PROJECT_ROOT / "src" / "terminal" / "command.js").read_text(encoding="utf-8")
 
         self.assertIn("preparedCommandText", terminal_js)
         self.assertIn("executing = true", terminal_js)
@@ -26,7 +26,7 @@ class TerminalCursorTests(unittest.TestCase):
         self.assertIn("if (preparedCommandText === safeText)", terminal_js)
 
     def test_terminal_supports_mouse_cursor_positioning(self):
-        terminal_js = (PROJECT_ROOT / "src" / "terminal.js").read_text(encoding="utf-8")
+        terminal_js = (PROJECT_ROOT / "src" / "terminal" / "command.js").read_text(encoding="utf-8")
 
         self.assertIn("element.addEventListener('mousedown'", terminal_js)
         self.assertIn("getBoundingClientRect", terminal_js)

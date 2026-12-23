@@ -12,6 +12,24 @@ export function createCandidateBoard(candidateList, atlasMap) {
       return
     }
 
+    const topCandidate = candidates[0]
+    if (topCandidate) {
+      const topEvidence = topCandidate.evidences[0]
+      const topRadius = topEvidence?.radius_m ?? 10_000
+      atlasMap.setCandidate(topCandidate.lat, topCandidate.lon, {
+        radius: topRadius,
+        confidence: analysis?.result?.confidence,
+        source: 'candidate board rank 1',
+      })
+      atlasMap.focusCandidate(topCandidate.lat, topCandidate.lon, topRadius)
+
+      if (state.currentAnalysis?.result) {
+        state.currentAnalysis.result.lat = topCandidate.lat
+        state.currentAnalysis.result.lon = topCandidate.lon
+        state.currentAnalysis.result.radius_m = topRadius
+      }
+    }
+
     candidates.slice(0, 10).forEach((candidate, index) => {
       const button = document.createElement('button')
       button.type = 'button'
